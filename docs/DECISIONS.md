@@ -2081,16 +2081,17 @@
 - Commit/PR anchor: 44ce7e0 (retention 1 applied); 8ef90c1 (deletion
   protection + fixed backup window + README tear-down / pre-migration
   snapshot notes); 39624d3 (attempted retention 7 — never applied;
-  superseded in repo by 8ef90c1)
+  superseded in repo by 8ef90c1); d89d75e (Paid upgrade: retention 7 +
+  budget / tax notes — Decision §7)
 - Plain summary (owner reads this): Production RDS has
-  `deletion_protection = true` and `backup_retention_period = 1`. On this
-  account the AWS Free plan rejected retention 7 and 3
-  (`FreeTierRestrictionError`) and accepted 1 — recorded as this account's
-  measured result, not a claimed universal Free-plan maximum. After the
-  planned Paid upgrade (~2026-11-20), raise retention to 7 (nonzero →
-  nonzero, no outage). Keep-latest manual snapshots remain the
-  migration-deploy safety net (`deploy/README.md`). Year-one billing stays
-  On-Demand; no Reserved Instances or Savings Plans.
+  `deletion_protection = true` and `backup_retention_period = 7` (raised
+  from 1 after the 2026-11-23 Paid upgrade; `d89d75e`). On this account
+  the Free plan had rejected retention 7 and 3 and accepted 1 — recorded
+  as this account's measured result, not a universal Free-plan maximum.
+  Keep-latest manual snapshots remain the migration-deploy safety net
+  (`deploy/README.md`). Cost Budget is USD 42/month including tax (Actual /
+  Forecasted > 100% only); year-one billing stays On-Demand — no Reserved
+  Instances or Savings Plans.
 - Context: Live data needed accidental-delete protection and automated
   backups. First attempt (`39624d3`) set retention 7 + deletion protection;
   apply failed with `FreeTierRestrictionError` for 7, so neither change
@@ -2133,6 +2134,30 @@
      assess before the next non-targeted apply. Separately,
      `terraform fmt -check` fails on four pre-existing files
      (`cognito.tf`, `cognito_presignup.tf`, `iam.tf`, `terraform.tfvars`).
+  7. **Paid upgrade + retention 7 shipped** (`d89d75e`, Accepted
+     2026-11-23) — Account upgraded to Paid on 2026-11-23 (console).
+     Remaining Free-plan credits (~USD 2.54) stay accessible for offset
+     ("Any remaining credit will remain accessible"). Budgets (console;
+     not Terraform): monthly cost budget **USD 42** including tax; charge
+     types exclude Credit and Refund, include Taxes; alerts Actual >
+     100% and Forecasted > 100% only (template Actual > 85% removed);
+     zero-spend alert removed. This supersedes Decision 4's planned
+     USD 40 / 80%+100% actual scheme and the USD 50 figure once recorded
+     in STATE (same ADR append — not a separate ADR). Seller of record:
+     Amazon Web Services New Zealand Limited; NZ GST 15% expected going
+     forward. Oct 2026 bill Grand total USD 0.00 (credits offset
+     USD 35.07; Taxes by service 0); normal months expected
+     ~USD 36–41 after tax (~USD 31–35 pre-tax). The USD 42 headroom is
+     intentional (highest expected normal month ~USD 40.3 after tax);
+     reassess whether to adjust after the first full paid invoice in
+     early January 2027. Applied `backup_retention_period = 7` via
+     targeted plan (`1 → 7` in-place, ~1m21s, no outage). Live verify:
+     retention 7, status `available`, empty `PendingModifiedValues`; no
+     RDS events in the surrounding hour. Nonzero→nonzero retention
+     changes apply asynchronously as soon as possible per
+     `ModifyDBInstance` docs (independent of `ApplyImmediately`).
+     Follow-up: ~2026-12-01 Cost Explorer check that 7-day backups did
+     not produce ChargedBackupUsage (`APS2-RDS:ChargedBackupUsage`).
 - Rejected alternatives:
   - Keep retention 7 in Terraform while Free plan blocks apply — repo/live
     drift (`39624d3`); corrected by Stage A then retention 1.
@@ -2153,7 +2178,13 @@
     Paid should not require another 0 → nonzero outage.
   - Gross monthly baseline ~$34 (2026-10-30 Cost Explorer, credits aside)
     informs the $40 budget after Paid.
-- Supersedes / superseded-by: none yet (post-upgrade retention 7 appends here)
+  - After Decision §7: seven-day automated backup window is live; Cost
+    Budget is USD 42 including tax; expected post-GST monthly spend
+    ~USD 36–41; reassess budget after the first full paid invoice in
+    early January 2027.
+- Supersedes / superseded-by: none (Decision §7 appends Paid upgrade +
+  retention 7 and replaces Decision 4's planned USD 40 / 80%+100%
+  budget scheme inside this ADR; does not supersede any other ADR)
 
 ---
 
