@@ -2158,6 +2158,17 @@
      `ModifyDBInstance` docs (independent of `ApplyImmediately`).
      Follow-up: ~2026-12-01 Cost Explorer check that 7-day backups did
      not produce ChargedBackupUsage (`APS2-RDS:ChargedBackupUsage`).
+  8. **ChargedBackupUsage follow-up checked** (reviewed 2026-12-21) —
+     Cost Explorer for 2026-11-23 through 2026-12-20 shows
+     `APS2-RDS:ChargedBackupUsage` totaling USD 0.06, appearing as
+     USD 0.01 on a few separate days. This is negligible; keep
+     `backup_retention_period = 7` unchanged. Closes the §7 follow-up.
+     Same review also changed two console-only settings (not in
+     Terraform): Cost Anomaly Detection subscription threshold lowered
+     from USD 100 AND 40% to USD 5 AND 40% (daily spend ~USD 1.3, so
+     USD 100 would never fire); and "IAM user and role access to Billing
+     information" activated so `echotype-admin` can view billing without
+     the root user.
 - Rejected alternatives:
   - Keep retention 7 in Terraform while Free plan blocks apply — repo/live
     drift (`39624d3`); corrected by Stage A then retention 1.
