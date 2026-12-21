@@ -18,12 +18,15 @@ export type CourseStatsRow = {
   totalCharCount: number;
   totalWpmCharSum: number;
   totalAccCharSum: number;
+  /** Characters from Any-key sessions; excluded from the average denominator. */
+  unscoredCharCount: number;
   lastPracticedAt: Date | string | null;
 };
 
 export function courseStatsFromRow(row: CourseStatsRow): CourseStatsDTO {
-  const avgWpm = row.totalCharCount > 0 ? row.totalWpmCharSum / row.totalCharCount : null;
-  const avgAccuracy = row.totalCharCount > 0 ? row.totalAccCharSum / row.totalCharCount : null;
+  const scored = row.totalCharCount - row.unscoredCharCount;
+  const avgWpm = scored > 0 ? row.totalWpmCharSum / scored : null;
+  const avgAccuracy = scored > 0 ? row.totalAccCharSum / scored : null;
   const lastPracticedAt =
     row.lastPracticedAt == null
       ? null

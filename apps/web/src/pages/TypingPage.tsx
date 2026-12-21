@@ -30,8 +30,11 @@ import {
   buildTargetStatuses,
   clampTyped,
   countAlignedErrors,
+  crossesAnyKeyBoundary,
   isPassComplete,
+  nextAlignMode,
   type AlignMode,
+  type AlignModeToggle,
 } from '../lib/typingAlign';
 import {
   collectionDetailPath,
@@ -97,6 +100,7 @@ function readImmersiveModePreference(): boolean {
 function TypingModeSwitch({
   checked,
   disabled,
+  busy,
   label,
   ariaLabel,
   testId,
@@ -107,6 +111,8 @@ function TypingModeSwitch({
 }: {
   checked: boolean;
   disabled?: boolean;
+  /** Blocks clicks while a save is in flight, without the faded disabled look. */
+  busy?: boolean;
   label: string;
   ariaLabel: string;
   testId: string;
@@ -122,10 +128,16 @@ function TypingModeSwitch({
         role="switch"
         aria-checked={checked}
         aria-label={ariaLabel}
-        disabled={disabled}
+        disabled={disabled || busy}
         data-testid={testId}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 dark:focus-visible:ring-slate-500 dark:focus-visible:ring-offset-serika-bg ${
+        className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 dark:focus-visible:ring-slate-500 dark:focus-visible:ring-offset-serika-bg ${
+          disabled
+            ? 'disabled:cursor-not-allowed disabled:opacity-40'
+            : busy
+              ? 'cursor-not-allowed'
+              : ''
+        } ${
           checked
             ? 'bg-slate-900 dark:border-transparent dark:bg-serika-sub'
             : 'bg-slate-200 dark:border-serika-border dark:bg-serika-bg'
@@ -262,12 +274,19 @@ function TypingSession({
     errorCount: number;
     charCount: number;
     loopCount: number;
+    usedAnyKey: boolean;
   }>(null);
   const [immersiveMode, setImmersiveMode] = useState(readImmersiveModePreference);
   const [typingInputFocused, setTypingInputFocused] = useState(true);
-  const [forgivingMode, setForgivingMode] = useState(readForgivingModePreference);
+  /** Single source for Forgiving and Any-key switches. Any-key is never restored on load. */
+  const [alignMode, setAlignMode] = useState<AlignMode>(() =>
+    readForgivingModePreference() ? 'forgiving' : 'strict',
+  );
+  const forgivingChecked = alignMode !== 'strict';
+  const anyKeyChecked = alignMode === 'anyKey';
   const { effectiveNight, hasOverride, setNightEnabled, clearToSystem } = useNightMode();
-  const alignMode: AlignMode = forgivingMode ? 'forgiving' : 'strict';
+  /** Synchronous guard so a second toggle cannot start another save before re-render. */
+  const boundarySaveRef = useRef(false);
   const [sessionTimerHidden, setSessionTimerHidden] = useState(readSessionTimerHiddenPreference);
   const [statsHidden, setStatsHidden] = useState(false);
   const [leaveSaveError, setLeaveSaveError] = useState<string | null>(null);
@@ -523,6 +542,7 @@ function TypingSession({
       accuracy: Number(accuracy.toFixed(4)),
       loopCount,
       pasteRanges,
+      usedAnyKey: alignMode === 'anyKey',
     };
   }
 
@@ -537,6 +557,7 @@ function TypingSession({
         errorCount: s.errorCount,
         charCount: s.charCount,
         loopCount: s.loopCount,
+        usedAnyKey: s.usedAnyKey === true,
       });
       queryClient.setQueryData<CourseDTO>(['course', courseId], (old) =>
         old ? { ...old, stats: data.courseStats } : old,
@@ -548,12 +569,38 @@ function TypingSession({
     },
   });
 
-  function handleForgivingModeChange(enabled: boolean) {
-    setForgivingMode(enabled);
+  /** Apply a mode and persist the Forgiving preference only after the change takes effect. */
+  function applyAlignMode(next: AlignMode) {
+    setAlignMode(next);
     try {
-      writeForgivingModePreference(enabled);
+      writeForgivingModePreference(next !== 'strict');
     } catch {
       /* ignore quota / private mode */
+    }
+  }
+
+  async function handleAlignToggle(toggle: AlignModeToggle, enabled: boolean) {
+    // IME composition in progress: ignore this toggle. The user can click again after it commits.
+    if (composingRef.current) return;
+    if (boundarySaveRef.current || submitMutation.isPending || timerEndOpen) return;
+
+    const next = nextAlignMode(alignMode, toggle, enabled);
+    if (next === alignMode) return;
+
+    if (!crossesAnyKeyBoundary(alignMode, next) || isGuest || startedAt === null) {
+      applyAlignMode(next);
+      return;
+    }
+
+    boundarySaveRef.current = true;
+    try {
+      // Payload uses the mode before the switch; the mode changes only after a successful save.
+      await submitMutation.mutateAsync(buildSessionPayload());
+      applyAlignMode(next);
+    } catch {
+      /* Mode and unsaved progress stay; submitMutation.isError shows "Failed to save". */
+    } finally {
+      boundarySaveRef.current = false;
     }
   }
 
@@ -603,7 +650,7 @@ function TypingSession({
 
   /** Commit a settled (non-composing) textarea value into the aligned `typed` buffer + stats. */
   function commitDraft(raw: string) {
-    if (timerEndOpen) return;
+    if (timerEndOpen || boundarySaveRef.current) return;
 
     const armed = armedMinutesRef.current;
     if (armed != null && countdownStartedAtRef.current == null) {
@@ -952,17 +999,36 @@ function TypingSession({
             }
           />
           <TypingModeSwitch
-            checked={forgivingMode}
+            checked={forgivingChecked}
             disabled={timerEndOpen}
+            busy={submitMutation.isPending}
             label="Forgiving mode"
             ariaLabel="About forgiving mode"
             testId="forgiving-mode"
-            onChange={handleForgivingModeChange}
+            onChange={(enabled) => void handleAlignToggle('forgiving', enabled)}
             tooltip={
               <>
                 A lower-pressure way to practice. Accuracy ignores spaces, punctuation, and English
                 letter case. You still need to get the letters and numbers right. Saved sessions use
                 the same relaxed rules while this mode is on.
+              </>
+            }
+          />
+          <TypingModeSwitch
+            checked={anyKeyChecked}
+            disabled={timerEndOpen}
+            busy={submitMutation.isPending}
+            label="Any-key mode"
+            ariaLabel="About any-key mode"
+            testId="any-key-mode"
+            onChange={(enabled) => void handleAlignToggle('anyKey', enabled)}
+            tooltip={
+              <>
+                Every key you type counts as correct, so you can just enjoy the rhythm. Accuracy
+                always shows 100%. Saved sessions still count your time and loops, but not your
+                average WPM or accuracy. If you&apos;re signed in with unsaved progress, turning this
+                on or off saves that progress and starts the passage over.
+                Turning it on also turns on Forgiving mode. It switches off when you leave the page.
               </>
             }
           />
@@ -1004,6 +1070,7 @@ function TypingSession({
           rows={2}
           value={draft}
           disabled={timerEndOpen}
+          readOnly={submitMutation.isPending}
           onChange={handleChange}
           onCompositionStart={handleCompositionStart}
           onCompositionEnd={handleCompositionEnd}
@@ -1089,7 +1156,7 @@ function TypingSession({
           <button
             type="button"
             onClick={handleReset}
-            disabled={timerEndOpen}
+            disabled={timerEndOpen || submitMutation.isPending}
             className={`${SESSION_ACTION_BTN_BASE} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 ${SESSION_SECONDARY_BTN_NIGHT}`}
           >
             Start over
@@ -1120,6 +1187,7 @@ function TypingSession({
             Stats from your most recent save: duration {formatTypingDuration(lastSaved.durationSec)} · wpm{' '}
             {lastSaved.wpm.toFixed(1)} · accuracy {(lastSaved.accuracy * 100).toFixed(1)}% · errors{' '}
             {lastSaved.errorCount} · chars {lastSaved.charCount} · loops {lastSaved.loopCount}
+            {lastSaved.usedAnyKey ? ' · Any-key session, not counted in averages' : ''}
           </p>
         </div>
         )}

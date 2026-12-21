@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { CreateSessionInput } from '@echotype/shared';
 import { prisma } from '../prisma.js';
 import { serializeCourseStats, serializeSession } from '../courseStats.js';
+import { courseUpdateForSession } from '../sessionStats.js';
 
 export async function registerSessionRoutes(app: FastifyInstance) {
   app.post('/sessions', async (req, reply) => {
@@ -16,8 +17,6 @@ export async function registerSessionRoutes(app: FastifyInstance) {
     }
 
     const endedAt = new Date(body.endedAt);
-    const wpmChar = body.wpm * body.charCount;
-    const accChar = body.accuracy * body.charCount;
 
     const { created, updatedCourse } = await prisma.$transaction(async (tx) => {
       const created = await tx.typingSession.create({
@@ -33,20 +32,13 @@ export async function registerSessionRoutes(app: FastifyInstance) {
           accuracy: body.accuracy,
           loopCount: body.loopCount,
           pasteRanges: body.pasteRanges,
+          usedAnyKey: body.usedAnyKey,
         },
       });
 
       const updatedCourse = await tx.course.update({
         where: { id: body.courseId },
-        data: {
-          totalDurationSec: { increment: body.durationSec },
-          totalCompletedPasses: { increment: body.loopCount },
-          sessionCount: { increment: 1 },
-          totalCharCount: { increment: body.charCount },
-          totalWpmCharSum: { increment: wpmChar },
-          totalAccCharSum: { increment: accChar },
-          lastPracticedAt: endedAt,
-        },
+        data: courseUpdateForSession(body),
       });
 
       return { created, updatedCourse };

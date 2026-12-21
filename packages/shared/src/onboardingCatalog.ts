@@ -453,6 +453,7 @@ const EMPTY_STATS_ROW = {
   totalCharCount: 0,
   totalWpmCharSum: 0,
   totalAccCharSum: 0,
+  unscoredCharCount: 0,
   lastPracticedAt: null as null,
 };
 

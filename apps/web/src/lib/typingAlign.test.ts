@@ -9,7 +9,104 @@ import {
   isPassComplete,
   isCoreChar,
   syncTypedToTarget,
+  nextAlignMode,
+  crossesAnyKeyBoundary,
+  type AlignMode,
 } from './typingAlign.ts';
+
+describe('anyKey grading', () => {
+  it('marks every typed position correct and counts no errors', () => {
+    const target = 'Hello, world!';
+    const typed = 'asdfghj';
+    assert.equal(countAlignedErrors(typed, target, 'anyKey'), 0);
+    const statuses = buildTargetStatuses(typed, target, 'anyKey');
+    for (let i = 0; i < typed.length; i++) {
+      assert.equal(statuses[i], 'correct');
+    }
+    assert.equal(statuses[typed.length], 'cursor');
+    for (let i = typed.length + 1; i < target.length; i++) {
+      assert.equal(statuses[i], 'untyped');
+    }
+    assert.equal(countAlignedErrors('hello!!!', 'hello', 'anyKey'), 0);
+  });
+
+  it('treats Enter as correct and keeps skipped newlines', () => {
+    assert.deepEqual(buildTargetStatuses('\n', 'abc', 'anyKey'), ['correct', 'cursor', 'untyped']);
+    assert.deepEqual(buildTargetStatuses('\n', '\nabc', 'anyKey'), [
+      'correct-newline',
+      'cursor',
+      'untyped',
+      'untyped',
+    ]);
+    assert.deepEqual(buildTargetStatuses('x', 'a\nbc', 'anyKey'), [
+      'correct',
+      'skipped-newline',
+      'cursor',
+      'untyped',
+    ]);
+    assert.deepEqual(buildTargetStatuses('xy', 'xy\n\n', 'anyKey'), [
+      'correct',
+      'correct',
+      'skipped-newline',
+      'skipped-newline',
+    ]);
+    const all = buildTargetStatuses('\n\nx', 'a\nb', 'anyKey');
+    assert.equal(all.includes('wrong'), false);
+    assert.equal(all.includes('wrong-enter'), false);
+    assert.equal(countAlignedErrors('\n\nx', 'a\nb', 'anyKey'), 0);
+  });
+
+  it('uses the same sync and completion as strict', () => {
+    const cases: Array<[string, string]> = [
+      ['asdf', 'Hello, world!'],
+      ['x', 'a\nbc'],
+      ['a\nb', 'a\nb'],
+      ['xy', 'xy\n\n'],
+      ['hello!!!', 'hello'],
+      ['', 'abc'],
+      ['Whenlovebeckonsfollow', 'When love beckons, follow.'],
+    ];
+    for (const [typed, target] of cases) {
+      assert.deepEqual(syncTypedToTarget(typed, target, 'anyKey'), syncTypedToTarget(typed, target, 'strict'));
+      assert.equal(isPassComplete(typed, target, 'anyKey'), isPassComplete(typed, target, 'strict'));
+    }
+  });
+});
+
+describe('nextAlignMode', () => {
+  it('forgiving on from strict gives forgiving', () => {
+    assert.equal(nextAlignMode('strict', 'forgiving', true), 'forgiving');
+  });
+
+  it('forgiving off from forgiving gives strict', () => {
+    assert.equal(nextAlignMode('forgiving', 'forgiving', false), 'strict');
+  });
+
+  it('forgiving off from anyKey gives strict', () => {
+    assert.equal(nextAlignMode('anyKey', 'forgiving', false), 'strict');
+  });
+
+  it('anyKey on from strict or forgiving gives anyKey', () => {
+    assert.equal(nextAlignMode('strict', 'anyKey', true), 'anyKey');
+    assert.equal(nextAlignMode('forgiving', 'anyKey', true), 'anyKey');
+  });
+
+  it('anyKey off gives forgiving', () => {
+    assert.equal(nextAlignMode('anyKey', 'anyKey', false), 'forgiving');
+  });
+});
+
+describe('crossesAnyKeyBoundary', () => {
+  it('is true exactly when one side is anyKey', () => {
+    const modes: AlignMode[] = ['strict', 'forgiving', 'anyKey'];
+    for (const prev of modes) {
+      for (const next of modes) {
+        const expected = (prev === 'anyKey') !== (next === 'anyKey');
+        assert.equal(crossesAnyKeyBoundary(prev, next), expected, `${prev} -> ${next}`);
+      }
+    }
+  });
+});
 
 describe('isIgnorableChar / isCoreChar', () => {
   it('treats whitespace and punctuation as ignorable', () => {

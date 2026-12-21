@@ -9,6 +9,7 @@ export type CourseWithStatsFields = Pick<
   | 'totalCharCount'
   | 'totalWpmCharSum'
   | 'totalAccCharSum'
+  | 'unscoredCharCount'
   | 'lastPracticedAt'
 >;
 
@@ -20,6 +21,7 @@ export function serializeCourseStats(course: CourseWithStatsFields): CourseStats
     totalCharCount: course.totalCharCount,
     totalWpmCharSum: course.totalWpmCharSum,
     totalAccCharSum: course.totalAccCharSum,
+    unscoredCharCount: course.unscoredCharCount,
     lastPracticedAt: course.lastPracticedAt,
   });
 }
@@ -37,6 +39,7 @@ export function serializeSession(session: {
   accuracy: number;
   loopCount: number;
   pasteRanges: unknown;
+  usedAnyKey: boolean;
   createdAt: Date;
 }) {
   return {
@@ -52,6 +55,7 @@ export function serializeSession(session: {
     accuracy: session.accuracy,
     loopCount: session.loopCount,
     pasteRanges: session.pasteRanges,
+    usedAnyKey: session.usedAnyKey,
     createdAt: session.createdAt.toISOString(),
   };
 }

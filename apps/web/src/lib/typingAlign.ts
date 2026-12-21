@@ -9,7 +9,31 @@ export type TargetCharStatus =
   | 'skipped-ignorable'
   | 'cursor';
 
-export type AlignMode = 'strict' | 'forgiving';
+export type AlignMode = 'strict' | 'forgiving' | 'anyKey';
+
+export type AlignModeToggle = 'forgiving' | 'anyKey';
+
+/**
+ * Next mode after a switch change. Forgiving and Any-key share one state so
+ * Any-key can never be on while Forgiving is off.
+ */
+export function nextAlignMode(
+  current: AlignMode,
+  toggle: AlignModeToggle,
+  enabled: boolean,
+): AlignMode {
+  if (toggle === 'forgiving') {
+    if (enabled) return current === 'anyKey' ? 'anyKey' : 'forgiving';
+    return 'strict';
+  }
+  if (enabled) return 'anyKey';
+  return current === 'anyKey' ? 'forgiving' : current;
+}
+
+/** True when a mode change enters or leaves Any-key mode. */
+export function crossesAnyKeyBoundary(prev: AlignMode, next: AlignMode): boolean {
+  return (prev === 'anyKey') !== (next === 'anyKey');
+}
 
 export interface SyncResult {
   targetCursor: number;
@@ -155,6 +179,7 @@ export function countAlignedErrors(
   target: string,
   mode: AlignMode = 'strict',
 ): number {
+  if (mode === 'anyKey') return 0;
   return mode === 'forgiving'
     ? countAlignedErrorsForgiving(typed, target)
     : countAlignedErrorsStrict(typed, target);
@@ -249,11 +274,47 @@ function buildTargetStatusesForgiving(typed: string, target: string): TargetChar
   return statuses;
 }
 
+/** Any-key grading: every consumed target index is correct; cursor walk matches strict. */
+function buildTargetStatusesAnyKey(typed: string, target: string): TargetCharStatus[] {
+  const statuses: TargetCharStatus[] = Array.from({ length: target.length }, () => 'untyped');
+  let u = 0;
+  let t = 0;
+
+  while (u < typed.length) {
+    if (t < target.length && target[t] === '\n' && typed[u] !== '\n') {
+      statuses[t] = 'skipped-newline';
+      t++;
+      continue;
+    }
+    if (t >= target.length) break;
+
+    if (typed[u] === '\n' && target[t] === '\n') {
+      statuses[t] = 'correct-newline';
+    } else {
+      statuses[t] = 'correct';
+    }
+    u++;
+    t++;
+  }
+
+  while (t < target.length && target[t] === '\n') {
+    statuses[t] = 'skipped-newline';
+    t++;
+  }
+
+  if (t < target.length) {
+    statuses[t] = 'cursor';
+  }
+
+  return statuses;
+}
+
 export function buildTargetStatuses(
   typed: string,
   target: string,
   mode: AlignMode = 'strict',
 ): TargetCharStatus[] {
+  if (mode === 'anyKey') return buildTargetStatusesAnyKey(typed, target);
   return mode === 'forgiving'
     ? buildTargetStatusesForgiving(typed, target)
     : buildTargetStatusesStrict(typed, target);

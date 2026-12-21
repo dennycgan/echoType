@@ -69,6 +69,7 @@ model Course {
   totalCharCount        Int       @default(0)
   totalWpmCharSum       Float     @default(0)
   totalAccCharSum       Float     @default(0)
+  unscoredCharCount     Int       @default(0)
   lastPracticedAt       DateTime?
 
   annotations Annotation[]
@@ -113,6 +114,7 @@ model TypingSession {
   accuracy     Float
   loopCount    Int      @default(0)
   pasteRanges  Json     @default("[]")
+  usedAnyKey   Boolean  @default(false)
 
   createdAt    DateTime @default(now())
 

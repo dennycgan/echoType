@@ -18,6 +18,8 @@ export const CreateSessionInput = z.object({
   accuracy: z.number().min(0).max(1),
   loopCount: z.number().int().nonnegative().default(0),
   pasteRanges: z.array(PasteRange).default([]),
+  /** True when the session was typed in Any-key mode; excluded from course averages. */
+  usedAnyKey: z.boolean().default(false),
 });
 export type CreateSessionInput = z.infer<typeof CreateSessionInput>;
 
@@ -34,6 +36,7 @@ export const SessionDTO = z.object({
   accuracy: z.number(),
   loopCount: z.number(),
   pasteRanges: z.array(PasteRange),
+  usedAnyKey: z.boolean(),
   createdAt: z.string(),
 });
 export type SessionDTO = z.infer<typeof SessionDTO>;
