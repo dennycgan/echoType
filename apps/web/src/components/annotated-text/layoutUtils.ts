@@ -44,7 +44,13 @@ export function measureCharEdges(charEls: HTMLElement[], mirror: HTMLElement): C
   return { left, right };
 }
 
-type RangeFragment = { lineIdx: number; left: number; width: number; charCount: number };
+type RangeFragment = {
+  lineIdx: number;
+  left: number;
+  width: number;
+  /** True when the fragment begins at the first character of its visual line. */
+  startsAtLineStart: boolean;
+};
 
 function rangeFragments(
   lines: VisualLine[],
@@ -67,7 +73,7 @@ function rangeFragments(
       charEdges.left.length > ls;
     const left = useEdges ? charEdges.left[cs]! - charEdges.left[ls]! : (cs - ls) * charWidth;
     const width = useEdges ? charEdges.right[ce]! - charEdges.left[cs]! : charCount * charWidth;
-    frags.push({ lineIdx: li, left, width, charCount });
+    frags.push({ lineIdx: li, left, width, startsAtLineStart: cs === ls });
   }
   return frags;
 }
@@ -117,22 +123,46 @@ export function sameLines(a: VisualLine[], b: VisualLine[]): boolean {
   return true;
 }
 
-/** Host fragment for a range: default rects[0], widest if rects[0] < 50% of anchor. */
-export function findNoteHost(
-  lines: VisualLine[],
-  startIndex: number,
-  endIndex: number,
-  charWidth: number,
+/**
+ * A mid-line first fragment at least this fraction of the next text fragment's
+ * pixel width is treated as equally wide, so the note stays on the first fragment.
+ * Below it, the first fragment is too narrow relative to the next one and the
+ * note moves to that next fragment.
+ */
+export const NOTE_HOST_SIMILAR_WIDTH_RATIO = 0.9;
+
+/**
+ * Choose the fragment that carries the note text of a cross-line annotation.
+ *
+ * Only the first fragment and the next fragment that has text are compared:
+ * 1. One fragment, or no later fragment with text: the first fragment.
+ * 2. The first fragment starts at the beginning of its visual line: the first fragment.
+ * 3. The first fragment starts mid-line and its pixel width is at least
+ *    NOTE_HOST_SIMILAR_WIDTH_RATIO of the next fragment's pixel width: the first fragment.
+ * 4. Otherwise: the next fragment with text.
+ *
+ * Blank-line fragments (only "\n") have pixel width 0 when charEdges is present,
+ * and are skipped when looking for the next fragment with text.
+ */
+function selectNoteHost(
+  frags: RangeFragment[],
   charEdges?: CharEdgeMetrics | null,
-): { lineIdx: number; left: number; width: number } | null {
-  const fullCount = endIndex - startIndex + 1;
-  const frags = rangeFragments(lines, startIndex, endIndex, charWidth, charEdges);
-  if (frags.length === 0) return null;
-  let host = frags[0]!;
-  if (host.charCount < 0.5 * fullCount) {
-    host = frags.reduce((best, f) => (f.charCount > best.charCount ? f : best), frags[0]!);
+): RangeFragment | null {
+  const first = frags[0];
+  if (!first) return null;
+
+  let next: RangeFragment | undefined;
+  for (let i = 1; i < frags.length; i++) {
+    const candidate = frags[i]!;
+    if (charEdges && candidate.width === 0) continue;
+    next = candidate;
+    break;
   }
-  return { lineIdx: host.lineIdx, left: host.left, width: host.width };
+
+  if (!next) return first;
+  if (first.startsAtLineStart) return first;
+  if (first.width >= NOTE_HOST_SIMILAR_WIDTH_RATIO * next.width) return first;
+  return next;
 }
 
 /** Visual gap carved out of a band whose phrase is index-adjacent to the next one. */
@@ -160,7 +190,6 @@ export function buildLineData(
   }
 
   for (const a of annotations) {
-    const fullCount = a.endIndex - a.startIndex + 1;
     const frags = rangeFragments(lines, a.startIndex, a.endIndex, charWidth, charEdges);
     if (frags.length === 0) continue;
 
@@ -176,11 +205,8 @@ export function buildLineData(
       data[f.lineIdx]!.bands.push({ id: a.id, left: f.left, width, variant });
     }
 
-    let host = frags[0]!;
-    if (host.charCount < 0.5 * fullCount) {
-      host = frags.reduce((best, f) => (f.charCount > best.charCount ? f : best), frags[0]!);
-    }
-    if (a.noteText.trim()) {
+    const host = selectNoteHost(frags, charEdges);
+    if (host && a.noteText.trim()) {
       data[host.lineIdx]!.notes.push({ id: a.id, left: host.left, width: host.width, text: a.noteText });
     }
   }
