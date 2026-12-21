@@ -14,6 +14,10 @@ import {
   NOTE_FONT_PX,
   NOTE_LINE_PX,
   NOTE_MAX_LINES,
+  NOTE_POPOVER_BORDER_PX,
+  NOTE_POPOVER_PAD_X_PX,
+  NOTE_POPOVER_PAD_Y_PX,
+  NOTE_ROW_GAP_PX,
   NOTE_SLOT_PX,
   buildLineData,
   type Band,
@@ -23,7 +27,7 @@ import {
 import { createCanvasTextMeasurer, extendNoteWidths } from './annotated-text/noteExtension';
 import {
   computeNotePopoverPlacement,
-  type NotePopoverPlacement,
+  type NotePopoverLayout,
 } from './annotated-text/notePopoverPlacement';
 import { useTextMeasurement } from './annotated-text/useTextMeasurement';
 import type { TargetCharStatus } from '../lib/typingAlign';
@@ -234,7 +238,7 @@ const LineDecorations = memo(function LineDecorations({
 }) {
   if (notes.length === 0) return null;
   return (
-    <div className="relative" style={{ height: NOTE_SLOT_PX }}>
+    <div className="relative" style={{ height: NOTE_SLOT_PX }} data-note-slot="">
       {notes.map((n) => (
         <NoteBox
           key={n.id}
@@ -279,6 +283,7 @@ const LineRow = memo(function LineRow({
   clickableNotes,
   openNoteId,
   onNoteToggle,
+  isLast,
 }: {
   datum: LineDatum;
   chars: string[];
@@ -288,12 +293,13 @@ const LineRow = memo(function LineRow({
   clickableNotes: boolean;
   openNoteId: string | null;
   onNoteToggle: (noteId: string, el: HTMLElement) => void;
+  isLast: boolean;
 }) {
   const indices: number[] = [];
   for (let i = datum.start; i <= datum.end; i++) indices.push(i);
   const useTypingStatuses = typingStatuses !== undefined;
   return (
-    <div className="mb-2.5 last:mb-0">
+    <div style={{ marginBottom: isLast ? 0 : NOTE_ROW_GAP_PX }}>
       <LineDecorations
         notes={datum.notes}
         clickableNotes={clickableNotes}
@@ -324,44 +330,68 @@ const LineRow = memo(function LineRow({
   );
 });
 
+/** Unclamped line count of the popover text at a border-box width, read from the DOM. */
+function measurePopoverLines(el: HTMLElement, width: number): number {
+  el.style.width = `${width}px`;
+  const rect = el.getBoundingClientRect();
+  const chrome =
+    2 * NOTE_POPOVER_PAD_Y_PX + 2 * NOTE_POPOVER_BORDER_PX;
+  const textHeight = Math.max(0, rect.height - chrome);
+  return Math.max(1, Math.round(textHeight / NOTE_LINE_PX));
+}
+
 function NotePopover({
   text,
   anchorEl,
+  columnRef,
   popoverRef,
   onClose,
 }: {
   text: string;
   anchorEl: HTMLElement;
+  columnRef: RefObject<HTMLDivElement | null>;
   popoverRef: RefObject<HTMLDivElement>;
   onClose: () => void;
 }) {
   // null until layout measures — stay visibility:hidden to avoid a placement flash.
-  const [pos, setPos] = useState<NotePopoverPlacement | null>(null);
+  const [pos, setPos] = useState<NotePopoverLayout | null>(null);
 
   useLayoutEffect(() => {
     const el = popoverRef.current;
-    if (!el) return;
+    const columnEl = columnRef.current;
+    if (!el || !columnEl) return;
 
     const rect = anchorEl.getBoundingClientRect();
-    // Width affects wrap height; apply before measuring so prefer-up/flip is accurate.
-    const minWidth = rect.width;
-    const maxWidth = Math.max(rect.width, 240);
-    el.style.left = `${rect.left}px`;
-    el.style.minWidth = `${minWidth}px`;
-    el.style.maxWidth = `${maxWidth}px`;
-    el.style.top = 'auto';
-    el.style.bottom = 'auto';
-    el.style.visibility = 'hidden';
+    // The slot top, not the note box top: note boxes are 1 or 2 lines tall.
+    const slotEl = anchorEl.closest<HTMLElement>('[data-note-slot]');
+    if (!slotEl) return;
+    const slotTop = slotEl.getBoundingClientRect().top;
+    const columnRect = columnEl.getBoundingClientRect();
 
-    const height = el.getBoundingClientRect().height;
-    setPos(
-      computeNotePopoverPlacement(
-        { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width },
-        height,
-        window.innerHeight,
-      ),
-    );
-  }, [anchorEl, text, popoverRef]);
+    el.style.visibility = 'hidden';
+    // Measure with line-clamp off so the full line count is visible.
+    el.style.webkitLineClamp = 'unset';
+    el.style.display = 'block';
+    el.style.overflow = 'visible';
+
+    el.style.width = 'max-content';
+    const naturalWidth = el.getBoundingClientRect().width;
+
+    const layout = computeNotePopoverPlacement({
+      phraseLeft: rect.left,
+      minWidth: rect.width,
+      slotTop,
+      column: { left: columnRect.left, right: columnRect.right },
+      linesAt: (width) => measurePopoverLines(el, width),
+      naturalWidth,
+    });
+
+    el.style.webkitLineClamp = String(NOTE_MAX_LINES);
+    el.style.display = '-webkit-box';
+    el.style.overflow = 'hidden';
+    el.style.width = `${layout.width}px`;
+    setPos(layout);
+  }, [anchorEl, columnRef, text, popoverRef]);
 
   return createPortal(
     <div
@@ -369,18 +399,34 @@ function NotePopover({
       role="dialog"
       aria-label="Annotation note"
       data-testid="note-popover"
-      data-placement={pos?.placement}
-      className="fixed z-50 cursor-pointer rounded-md border border-amber-200 bg-white px-2 py-1 text-amber-800 shadow-md dark:border-serika-main/50 dark:bg-serika-surface dark:text-serika-main"
+      data-fit={pos?.fit}
+      className="fixed z-50 cursor-pointer rounded-md border border-amber-200 bg-white text-amber-800 dark:border-serika-main/50 dark:bg-serika-surface dark:text-serika-main"
       style={{
         visibility: pos ? 'visible' : 'hidden',
-        top: pos?.placement === 'down' ? pos.top : 'auto',
-        bottom: pos?.placement === 'up' ? pos.bottom : 'auto',
+        top: pos?.top ?? 0,
         left: pos?.left ?? 0,
-        minWidth: pos?.minWidth ?? 0,
-        maxWidth: pos?.maxWidth ?? 240,
+        width: pos?.width,
+        boxSizing: 'border-box',
+        paddingLeft: NOTE_POPOVER_PAD_X_PX,
+        paddingRight: NOTE_POPOVER_PAD_X_PX,
+        paddingTop: NOTE_POPOVER_PAD_Y_PX,
+        paddingBottom: NOTE_POPOVER_PAD_Y_PX,
+        borderWidth: NOTE_POPOVER_BORDER_PX,
+        borderStyle: 'solid',
+        // Hard cap applied only after measurement, so line counting sees the
+        // full unclamped height. If a font makes line boxes taller than
+        // NOTE_LINE_PX, the popover bottom still stays above the body line (I2).
+        maxHeight: pos
+          ? NOTE_MAX_LINES * NOTE_LINE_PX + 2 * NOTE_POPOVER_PAD_Y_PX + 2 * NOTE_POPOVER_BORDER_PX
+          : undefined,
         fontSize: NOTE_FONT_PX,
         lineHeight: `${NOTE_LINE_PX}px`,
         whiteSpace: 'pre-wrap',
+        overflowWrap: 'anywhere',
+        overflow: 'hidden',
+        display: '-webkit-box',
+        WebkitLineClamp: NOTE_MAX_LINES,
+        WebkitBoxOrient: 'vertical',
       }}
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClose}
@@ -538,7 +584,7 @@ export function AnnotatedText({
         </div>
 
         <div data-testid="annotated-visible">
-          {lineData.map((datum) => (
+          {lineData.map((datum, index) => (
             <LineRow
               key={`${datum.start}-${datum.end}`}
               datum={datum}
@@ -549,6 +595,7 @@ export function AnnotatedText({
               clickableNotes={clickableNotes}
               openNoteId={openNoteId}
               onNoteToggle={handleNoteToggle}
+              isLast={index === lineData.length - 1}
             />
           ))}
         </div>
@@ -559,6 +606,7 @@ export function AnnotatedText({
           key={openNoteId}
           text={openNoteText}
           anchorEl={openNoteAnchorEl}
+          columnRef={refs.boxRef}
           popoverRef={popoverRef}
           onClose={closePopover}
         />

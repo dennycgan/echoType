@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildLineData, type LayoutAnnotation, type VisualLine } from './layoutUtils.js';
+import {
+  NOTE_LINE_PX,
+  NOTE_MAX_LINES,
+  NOTE_POPOVER_BORDER_PX,
+  NOTE_POPOVER_PAD_Y_PX,
+  NOTE_ROW_GAP_PX,
+  NOTE_SLOT_PX,
+  buildLineData,
+  type LayoutAnnotation,
+  type VisualLine,
+} from './layoutUtils.js';
 
 // charWidth fallback path (no charEdges): band width = charCount * 10.
 const CHAR_WIDTH = 10;
@@ -15,6 +25,19 @@ const ann = (id: string, startIndex: number, endIndex: number): LayoutAnnotation
 function bandsOf(data: ReturnType<typeof buildLineData>, lineIdx: number) {
   return data[lineIdx]!.bands.map((b) => ({ id: b.id, left: b.left, width: b.width }));
 }
+
+describe('note popover geometry budget', () => {
+  it('I2: the note slot fits a 2-line popover below its top padding and border', () => {
+    assert.ok(
+      NOTE_SLOT_PX >=
+        NOTE_LINE_PX * NOTE_MAX_LINES + NOTE_POPOVER_PAD_Y_PX + NOTE_POPOVER_BORDER_PX,
+    );
+  });
+
+  it('I3: the popover rise above the slot fits inside the gap between rows', () => {
+    assert.ok(NOTE_POPOVER_PAD_Y_PX + NOTE_POPOVER_BORDER_PX <= NOTE_ROW_GAP_PX);
+  });
+});
 
 describe('buildLineData adjacent-band gap', () => {
   it('shrinks the leading band by 3px when two phrases are index-adjacent', () => {

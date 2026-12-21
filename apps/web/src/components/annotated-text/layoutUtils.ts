@@ -5,7 +5,15 @@ export const RESIZE_DEBOUNCE_MS = 100;
 export const NOTE_FONT_PX = 12;
 export const NOTE_LINE_PX = 12;
 export const NOTE_MAX_LINES = 2;
-export const NOTE_SLOT_PX = NOTE_LINE_PX * NOTE_MAX_LINES + 2;
+/** Popover geometry — applied as inline styles, never via Tailwind classes. */
+export const NOTE_POPOVER_PAD_X_PX = 8;
+export const NOTE_POPOVER_PAD_Y_PX = 4;
+export const NOTE_POPOVER_BORDER_PX = 1;
+/** Vertical gap between annotated rows (was Tailwind `mb-2.5`). */
+export const NOTE_ROW_GAP_PX = 10;
+/** Slot fits a 2-line popover whose top overlays the slot top (LN-001 I2). */
+export const NOTE_SLOT_PX =
+  NOTE_LINE_PX * NOTE_MAX_LINES + NOTE_POPOVER_PAD_Y_PX + NOTE_POPOVER_BORDER_PX + 1; // 30
 
 export type VisualLine = [start: number, end: number]; // inclusive char indices
 
