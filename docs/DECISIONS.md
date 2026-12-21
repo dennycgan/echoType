@@ -1838,7 +1838,7 @@
 ---
 
 ## ADR-0037 — PUT /courses/:id does not own collection membership
-- Status: Accepted (2026-08-01)
+- Status: Accepted (2026-08-01); partially superseded by ADR-0048 (2026-12-21)
 - Commit/PR anchor: f8b45da
 - Plain summary (owner reads this): Editing and saving a course no longer
   removes it from its collection. Collection membership only changes when
@@ -2521,4 +2521,97 @@
   rationale only; route-locked mode and read-only editor mode stay) and
   ADR-0018 (import validated against the locked mode's range; marker format
   stays).
+
+---
+
+## ADR-0048 — Course collection membership is assigned at create or through explicit moves
+- Status: Accepted (2026-12-21)
+- Commit/PR anchor: 198f4e3
+- Plain summary: A course can be put into a collection when it is created, and
+  only into one of your own collections in the same mode. Editing a course never
+  changes which collection it is in; moving between collections still uses the
+  move action. If a collection is deleted while you are creating a course in it,
+  you now see "Collection not found" instead of a server error.
+- Context: ADR-0037 made `PUT /courses/:id` preserve membership when
+  `categoryId` is omitted but kept explicit `null` (clear) and a cuid (set),
+  with no ownership or mode check. `POST /courses` also wrote any `categoryId`
+  unchecked, while `PATCH /courses/category` checked both (recorded as a known
+  gap in ADR-0047). Before this change: a signed-in user who knew another
+  user's collection id could attach their own course to it; their responses
+  then carried that collection's name (`categoryName`), success vs failure
+  revealed whether the id exists, and the owner's collection `courseCount` and
+  rollup stats counted the foreign course (`categoryInclude` does not filter by
+  owner); deleting the collection cascaded to that course. A user's own course
+  could sit in a collection of the other mode, hidden from both the collection
+  detail and the uncategorized list. Creating a course in a collection that was
+  deleted in another tab hit an FK failure and returned 500. The official web
+  client never sent `categoryId` on PUT.
+- Decision:
+  1. **PUT does not own membership** — `categoryId` moved from shared
+     `courseFields` into `CreateCourseInput`; `UpdateCourseInput` has neither
+     `mode` nor `categoryId` (unknown keys stripped). The PUT update `data` has
+     no `categoryId`; `updateGuestCourse` keeps it via `...existing`.
+  2. **POST validates the target** — when `categoryId` is non-null, load the
+     collection with `{ id, userId }`; `decideCourseCategoryTarget`
+     (`packages/shared/src/category.ts`) returns `ok | category_not_found |
+     mode_mismatch`. Missing and someone else's collection are
+     indistinguishable. Both errors return **422**.
+  3. **Why 422** — production CloudFront rewrites every origin 404 to
+     `200 + /index.html` for the whole distribution, including `/api/*`
+     (ADR-0010); the web client turns that HTML into `ApiError(410, not_found)`
+     and the error code is lost. Also, `/courses` exists; the collection
+     referenced in the body is the unprocessable part.
+  4. **FK race** — on `P2003` during POST create, and only when the request
+     carried a `categoryId`, re-query `{ id, userId }`: missing → 422
+     `category_not_found`; otherwise rethrow. No Prisma error metadata is parsed
+     (`isForeignKeyConstraintViolation` in `apps/api/src/prismaErrors.ts`
+     checks the code only).
+  5. **PATCH** — the target check calls the same function after its existing
+     `if (!target)` 404; batch, source-collection and `mixed_modes` logic are
+     unchanged; PATCH keeps 404.
+  6. **Web copy** — 422 `category_not_found` → "Collection not found — it may
+     have been deleted."; 422 `mode_mismatch` → "The course and collection must
+     be in the same mode."; on failure the editor stays open with its content.
+- Rejected alternatives:
+  - Validate `categoryId` on PUT like PATCH — keeps an unused write path and
+    duplicates PATCH rules.
+  - Map every `P2003` to `category_not_found` — `P2003` is any FK failure
+    (Course has User and Category FKs).
+  - Parse `P2003` metadata for the constraint name — version-dependent format.
+  - 404 for `category_not_found` on POST — rewritten by production CloudFront.
+- Deferred alternative:
+  - DB composite FK `(categoryId, userId, mode) → Category(id, userId, mode)` —
+    would enforce ownership and mode for every writer; needs a Category
+    composite unique key, schema + migration, and a prior data audit/repair. A
+    future cross-mode move would have to keep it satisfied inside its
+    transaction (e.g. clear membership → change mode → set new membership).
+    Not blocked, just stricter.
+- Consequences:
+  - Breaking API contract for PUT: explicit `categoryId: null` no longer clears
+    and a cuid no longer sets; compatible with the official web client only.
+    An edit no longer re-writes a membership that changed while the editor was
+    open.
+  - Course write responsibilities: POST sets the initial mode and collection;
+    PUT edits content only; `PATCH /courses/category` moves; a future
+    cross-mode move changes mode and membership.
+  - Existing rows are untouched. A read-only production audit is tracked in
+    STATE Known debt; a zero result only shows no inconsistent rows in that
+    snapshot.
+  - `PATCH /courses/category` still returns 404 `category_not_found`, which
+    production CloudFront rewrites; list pages show a generic move error, so
+    the UI is unaffected today (STATE Known debt).
+  - Old web + new API: creating in a deleted collection gets 422
+    `category_not_found`, which old web shows as its generic error. Deploy API
+    before web.
+  - Verification: unit tests (schemas, decision function, guest store). Local
+    run of `198f4e3`: create in a collection and uncategorized, edit inside a
+    collection, move in and out, guest create/edit, save after the collection
+    was deleted (422 + copy, editor kept open), direct API calls (422
+    `mode_mismatch`, 422 `category_not_found`, PUT with `categoryId: null` /
+    another collection id / another mode keeps membership and mode). Not
+    verified at acceptance: the `P2003` branch (code review only) and the
+    production CloudFront path (post-deploy check).
+- Supersedes / superseded-by: partially supersedes ADR-0037 (explicit `null` /
+  cuid on PUT); keeps its principle that editing must not eject a course from
+  its collection.
 
