@@ -541,7 +541,7 @@
 ---
 
 ## ADR-0014 — Course stats: persistence policy, phases, list UI, timer, pause
-- Status: Accepted (2026-06-24); paused-countdown behavior when a new segment starts revised by ADR-0051
+- Status: Accepted (2026-06-24); paused-countdown behavior when a new segment starts revised by ADR-0051; T3-A (strip hidden for the rest of the visit) superseded by ADR-0052
 - Commit/PR anchor: c9421bd (Phase 2 persistence); 2b0e443 (Phase 3 collection rollup); fd15f5d (Phase 1 STATS + loops display); d58ed9b (Phase 4 card stats UI + tags); `691e0a1` (Phase 5 stats sorts + leave-dialog fix); `0aa8ebb` (Phase 6 session timer strip + countdown-end modal); `17a450f` (Phase 7 pause/resume)
 - Plain summary (owner reads this): Course and collection **statistics** are driven by
   explicit **Save session** (`POST /sessions`); formulas live in `docs/STATS.md`.
@@ -2880,4 +2880,88 @@
 - Supersedes / superseded-by: revises the paused-countdown behavior of
   ADR-0014 for starting a new practice segment; the rest of ADR-0014 remains
   in effect.
+
+---
+
+## ADR-0052 — Session timer strip returns after a timer block ends
+- Status: Accepted (2026-12-21)
+- Commit/PR anchor: e36f3ce (timer strip returns after a timer block); b6fcd77 (leave dialog copy for an unsaved pre-edit session); ae8d446 (timer icon)
+- Plain summary (owner reads this): After the countdown ends and the timer-end
+  dialog is closed, the session timer button appears again in its unset state,
+  and the user can set a new countdown right away. The previously selected
+  duration is kept. The leave confirmation uses separate wording when the
+  unsaved session is the one from before editing. The timer uses one
+  hand-drawn alarm clock icon in its three states.
+- Context: ADR-0014 T3-A hid the timer strip for the rest of the visit after
+  the timer-end dialog was handled, and only Start over restored it. After a
+  countdown ends, the user continues typing and starts a new practice segment,
+  but could set another countdown only through Start over. Separately, when
+  the background save of the session from before editing failed and the user
+  clicked Back, the leave dialog said "You have unsaved typing progress."
+  There was no typing in progress at that point; the unsaved content was the
+  practice from before Edit. The running countdown used the `⏱` emoji, whose
+  appearance depends on the system font.
+- Decision:
+  1. **Timer strip after a timer block.** After the timer-end dialog closes,
+     through either Save session or Don't save, the session timer button
+     appears immediately in the unset (`idle`) state. The user can set a new
+     countdown immediately. The `timerVisitDone` state is removed.
+  2. **Previous duration.** Opening the timer settings again keeps the
+     previously selected duration (`presetMinutes` and `customMinutesInput`).
+     Start over still resets the duration to 30 minutes through
+     `resetTimerState()`.
+  3. **Hidden setting.** Setting a countdown requires the timer to be shown
+     first, and showing it clears the hidden setting stored in
+     `echotype-session-timer-hidden`. After a countdown ends, the full button
+     is therefore always shown.
+  4. **Adoption of T3-B.** This decision overturns ADR-0014 T3-A and adopts
+     T3-B, which ADR-0014 rejected: the countdown can be set again after a
+     timer block ends.
+  5. **Leave dialog copy.** This supplements ADR-0051. `TypingLeaveDialog`
+     accepts `reason: 'progress' | 'snapshot'`, with `'progress'` as the
+     default and the existing text unchanged. For `'snapshot'`, the text is
+     "Your session from before editing hasn't been saved. Course statistics
+     update only when you save a session." `leaveDialogReason()` in
+     `typingEditEntry.ts` returns `'snapshot'` when the snapshot is in the
+     failed state and there is no current typing progress; otherwise it
+     returns `'progress'`.
+  6. **Timer icon.** The unset Set session timer button, the armed state, and
+     the running countdown use the same hand-drawn alarm clock icon from
+     `TimerIcon.tsx`, at 18px, before the text. It replaces the `⏱` emoji.
+     The icon is decorative (`aria-hidden`), the button's accessible name
+     remains "Set session timer", and the collapsed "—" control has no icon.
+- Rationale:
+  - After the countdown ends, the user continues typing and starts a new
+    practice segment. Requiring Start over before another countdown can be set
+    does not fit that continuation.
+  - The leave dialog should describe the unsaved pre-edit session when that is
+    the content that has not been saved.
+  - The emoji's appearance depends on the system font, so one drawn icon keeps
+    the three timer states consistent.
+- Rejected alternatives:
+  - Keep T3-A (timer strip hidden for the rest of the visit until Start over).
+  - Reset the duration to 30 minutes after a timer block ends; rejected because
+    a user who sets another block usually wants the same length.
+  - Testing a "hidden setting stays on through a countdown" state with a test
+    hook; rejected because that state cannot be reached through the interface.
+  - Adding the icon only to the Set session timer button; rejected because the
+    running state would keep the `⏱` emoji and the timer would use two
+    different symbols.
+  - Using an icon library, or copying a shape from one; rejected to avoid a new
+    dependency and license notices; the icon follows the existing hand-drawn
+    InfoTooltip icon.
+- Consequences:
+  - Users can run several timed blocks in one visit without Start over.
+  - The Set session timer button is about 24px wider because of the icon; its
+    height stays 38px.
+  - The leave dialog has two wordings; the default wording is unchanged for
+    every existing caller.
+  - `phase6-timer-probe.mjs` and `phase7-pause-probe.mjs` (both still broken
+    since Auth) now assert the new rule; end-to-end coverage is in
+    `edit-entry-probe.mjs` E23–E31.
+  - `docs/STATS.md` §2.2 is unchanged: segment save and discard rules do not
+    depend on whether the strip is shown.
+- Supersedes / superseded-by: supersedes ADR-0014 T3-A (strip hidden for the
+  rest of the visit) and adopts the previously rejected T3-B; supplements
+  ADR-0051 with the leave dialog copy for an unsaved pre-edit session.
 
