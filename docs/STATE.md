@@ -59,7 +59,7 @@ Active capability: (maintenance) Polish & UX improvements
 - Mode list + collections UI: apps/web/src/pages/CourseListPage.tsx, CollectionDetailPage.tsx
 - List sort options + localStorage: apps/web/src/lib/courseListSort.ts
 - Card stats UI: apps/web/src/components/card/CardPracticeStats.tsx
-- Annotation rendering: apps/web/src/components/AnnotatedText.tsx + apps/web/src/components/annotated-text/useTextMeasurement.ts; NotePopover placement `notePopoverPlacement.ts` (ADR-0039)
+- Annotation rendering: apps/web/src/components/AnnotatedText.tsx + apps/web/src/components/annotated-text/useTextMeasurement.ts; NotePopover placement `notePopoverPlacement.ts` (ADR-0049); layout contract: docs/reference/ui-layout-notes.md LN-001
 - Editor + review: apps/web/src/components/editor/useCourseEditor.ts, reviewUtils.ts, AnnotatedTextEditor.tsx
 - Deploy: deploy/README.md, .github/workflows/deploy.yml, .github/workflows/deploy-web.yml
 - CI: .github/workflows/ci.yml — install, prisma generate, typecheck, test (ADR-0040); architecture suite is first segment of root `pnpm test` (ADR-0044)

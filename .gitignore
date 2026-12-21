@@ -168,6 +168,10 @@ infra/.build/
 .vscode/
 .idea/
 .cursor/
+# Local agent tooling (index of .cursor/rules guards; not published, see d7186a7)
+/AGENTS.md
+# Local architecture checks that read local agent tooling; run only by local pnpm test
+test/architecture/*.local.test.mjs
 .DS_Store
 
 # Build

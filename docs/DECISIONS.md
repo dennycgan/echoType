@@ -1906,7 +1906,7 @@
 ---
 
 ## ADR-0039 — NotePopover prefer-up placement (vertical only)
-- Status: Accepted (2026-08-08)
+- Status: Accepted (2026-08-08); superseded by ADR-0049 (2026-12-21)
 - Commit/PR anchor: 63980ca
 - Plain summary (owner reads this): Typing-page full-note popovers expand
   upward from the bubble bottom when space allows, so they do not cover the
@@ -2614,4 +2614,52 @@
 - Supersedes / superseded-by: partially supersedes ADR-0037 (explicit `null` /
   cuid on PUT); keeps its principle that editing must not eject a course from
   its collection.
+
+---
+
+## ADR-0049 — Note popover: fixed top on the slot, 2-line cap, grows right inside the text column
+- Status: Accepted (2026-12-21)
+- Commit/PR anchor: 71228e8
+- Plain summary (owner reads this): Clicking a note opens a popover whose top
+  is fixed to the note slot, so every popover on a line starts at the same
+  height. It never covers body text: at most two lines, growing to the right
+  inside the text column; if it still doesn't fit it shifts left, and as a last
+  resort shows two lines with an ellipsis.
+- Context: ADR-0039 bottom-aligned the popover to the note box and grew it
+  upward. Note boxes are 1 or 2 lines tall and popover height varies with
+  width, so tops on the same line differed by up to 12px (measured
+  2026-12-21). Tall popovers also covered the previous body line, and the
+  flip-down fallback covered the anchored body line.
+- Decision:
+  1. Top = slot top − (popover padding-top + border); not derived from the
+     note box height.
+  2. NOTE_SLOT_PX 26 → 30 so a 2-line popover ends above the body line box;
+     row gap (10px) absorbs the 5px rise. Popover geometry (padding, border,
+     font size, line height) and the row gap become constants applied inline.
+     Border style is inline too, and a max-height cap derived from the same
+     constants is applied after measurement so I2 holds even if a font yields
+     line boxes taller than NOTE_LINE_PX.
+  3. Width (each step checks the measured line count, since hard line breaks
+     make max-content width alone insufficient): natural width if it fits
+     before the column's right edge in ≤ 2 lines; else fill to the right edge
+     and wrap; else shift left (right edge pinned); else clamp to 2 lines at
+     min(max(natural width, minWidth), column width). Column = AnnotatedText
+     boxRef, read at open time.
+  4. No vertical flip; no viewport-margin logic.
+  5. Layout contract recorded as LN-001 in docs/reference/ui-layout-notes.md.
+- Rejected alternatives:
+  - Keep bottom alignment, anchor to slot bottom — tops still vary with height.
+  - Allow the popover beyond the text column into the page margin — column size
+    may change; owner wants the popover bound to the column.
+  - Allow covering body text for long notes — owner hard constraint.
+  - Reduce popover bottom padding instead of enlarging the slot — asymmetric
+    look; slot budget is easier to state and test.
+- Consequences:
+  - Annotated lines are 4px taller (typing page and editor preview).
+  - Notes longer than ~2 column-width lines are truncated with an ellipsis in
+    the popover (NOTE_TEXT_MAX stays 500).
+  - Popover may cover neighboring in-place notes on the same line.
+  - Popover text jumps 9px right on open (left border, not text, aligns with
+    the phrase).
+- Supersedes / superseded-by: supersedes ADR-0039
 
