@@ -2965,3 +2965,98 @@
   rest of the visit) and adopts the previously rejected T3-B; supplements
   ADR-0051 with the leave dialog copy for an unsaved pre-edit session.
 
+---
+
+## ADR-0053 — Cross-line note host: compare the first fragment with the next fragment that has text
+- Status: Accepted (2026-12-22)
+- Commit/PR anchor: a567e44
+- Plain summary (owner reads this): When an annotated phrase spans several
+  visual lines, the note text stays near the start of the phrase. If the phrase
+  begins at the start of a visual line, the note is placed above that first
+  line. If the phrase begins in the middle of a line, the note moves to the
+  next line only when the first fragment is clearly narrower than the next
+  fragment that has text.
+- Context: The previous rule placed the note above the first fragment by
+  default. When the first fragment contained fewer than 50% of the characters
+  in the whole annotated range, the note moved to the fragment with the most
+  characters. That test compared the first line with the length of the whole
+  range, so a longer passage made a misplaced note more likely: the first line
+  of a passage that spans many lines is a small share of the whole range even
+  when that line fills the column. With an 832px text column, the annotation
+  on the HearCopy passage beginning "A background service runs the capture
+  session." spans 8 visual lines, and its note appeared above the 3rd line.
+  The local kickoff notes, item 10, recorded this 50% fallback.
+- Decision:
+  1. **Candidates.** Only the first fragment and the first fragment after it
+     that has text (the "next fragment") are compared. Later lines are not
+     considered.
+  2. **Rule 1.** If there is only one fragment, or no later fragment has text,
+     the note is placed on the first fragment.
+  3. **Rule 2.** If the first fragment starts at the beginning of its visual
+     line, the note is placed on the first fragment. The start is detected by
+     comparing the fragment's first character index with the first character
+     index of that visual line.
+  4. **Rule 3.** If the first fragment starts in the middle of its line and
+     its pixel width is at least 90% of the next fragment's pixel width, the
+     two are treated as equally wide and the note is placed on the first
+     fragment. The threshold is the named constant
+     `NOTE_HOST_SIMILAR_WIDTH_RATIO` (0.9).
+  5. **Rule 4.** Otherwise, the note is placed on the next fragment.
+  6. **Pixel width.** Widths are compared as pixel widths from `charEdges`,
+     rather than as character counts.
+  7. **Blank lines.** A blank-line fragment contains only `\n`. When
+     `charEdges` is present, that fragment has pixel width 0 and is skipped
+     when looking for the next fragment that has text. No separate branch
+     handles the case where `charEdges` is absent.
+  8. **Shared rule.** The typing page, the editor selection view, and the
+     editor preview use the same selection in `selectNoteHost`, called by
+     `buildLineData`.
+  9. **Changes for annotations that span two lines.** With exactly two
+     fragments, the previous condition "first fragment < 50% of the whole
+     range" was equivalent to "first fragment has fewer characters than the
+     second", so the previous rule chose the fragment with more characters.
+     The new rule differs in three ways:
+     - When the first fragment starts at the beginning of its visual line,
+       the note is always placed on the first line.
+     - When the first fragment starts in the middle of its line and its width
+       is between 90% and 100% of the next fragment's width, the note is
+       placed on the first line.
+     - The comparison uses pixel width instead of character count.
+- Rejected alternatives:
+  - Always place the note on the first line. A phrase that begins at the end
+    of a line would squeeze its note onto a small fragment.
+  - Always place the note on the first line when the annotation spans three or
+    more lines. An annotation spanning two full lines would still be placed on
+    the wrong line, and a phrase that begins with one word at the end of a
+    line and continues across full lines would squeeze its note onto that
+    word.
+  - Choose the first fragment that is "wide enough". There was no defined
+    standard for wide enough, no rule for the case where no fragment is wide
+    enough, and the choice could skip a wider next line.
+  - Require every fragment to be a full line before keeping the note on the
+    first line. The HearCopy passage contains short lines such as `service.`,
+    `status.`, and `show it.`, so that condition would not apply and the
+    misplaced note would remain.
+- Consequences:
+  - The note is placed either on the first fragment or on the next fragment
+    that has text, never on a later one. This holds even when that next
+    fragment is a short line and a longer line follows it.
+  - When a phrase begins with a short standalone line, such as `Summary:`
+    followed by a long paragraph, the note in the editor and the preview may
+    be shown with an ellipsis, because notes there do not extend to the right.
+    The typing page extends note widths and is unaffected.
+  - The editor and the typing page have different column widths, so the same
+    annotation can appear on different line numbers in the two views.
+  - The unused `findNoteHost`, which contained the previous rule and had no
+    callers, is removed.
+  - Highlight bands still cover every fragment of the annotated range, and
+    each note is placed on exactly one line. Per-character measurement in
+    `useTextMeasurement` is unchanged.
+  - Layout contract: `docs/reference/ui-layout-notes.md` LN-002. Unit tests:
+    `layoutUtils.test.ts`. Browser probe: `apps/web/scripts/note-host-probe.mjs`
+    (`pnpm --filter @echotype/web probe:note-host`).
+- Supersedes / superseded-by: supersedes the 50% fallback for cross-line note
+  placement recorded in item 10 of the local `docs/project-kickoff.md`.
+  ADR-0016 (note bubble width extension) and LN-001 (note popover anchor) are
+  unchanged.
+

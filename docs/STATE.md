@@ -61,7 +61,8 @@ Active capability: (maintenance) Polish & UX improvements
 - Mode list + collections UI: apps/web/src/pages/CourseListPage.tsx, CollectionDetailPage.tsx
 - List sort options + localStorage: apps/web/src/lib/courseListSort.ts
 - Card stats UI: apps/web/src/components/card/CardPracticeStats.tsx
-- Annotation rendering: apps/web/src/components/AnnotatedText.tsx + apps/web/src/components/annotated-text/useTextMeasurement.ts; NotePopover placement `notePopoverPlacement.ts` (ADR-0049); layout contract: docs/reference/ui-layout-notes.md LN-001
+- Annotation rendering: apps/web/src/components/AnnotatedText.tsx + apps/web/src/components/annotated-text/useTextMeasurement.ts; NotePopover placement `notePopoverPlacement.ts` (ADR-0049); cross-line note host `selectNoteHost` in `apps/web/src/components/annotated-text/layoutUtils.ts` (ADR-0053); layout contract: docs/reference/ui-layout-notes.md LN-001, LN-002
+- Note host probe: `apps/web/scripts/note-host-probe.mjs`. Run all: `pnpm --filter @echotype/web probe:note-host`. Run one: `pnpm --filter @echotype/web probe:note-host -- --only N1`. Prerequisite: web dev server running on :5173; all API requests are mocked by the test, so no real backend is needed. Screenshots for N1, N4, and N5: `tmp/echotype-note-host/` (ADR-0053, LN-002)
 - Editor + review: apps/web/src/components/editor/useCourseEditor.ts, reviewUtils.ts, AnnotatedTextEditor.tsx
 - Deploy: deploy/README.md, .github/workflows/deploy.yml, .github/workflows/deploy-web.yml
 - CI: .github/workflows/ci.yml — install, prisma generate, typecheck, test (ADR-0040); architecture suite is first segment of root `pnpm test` (ADR-0044)

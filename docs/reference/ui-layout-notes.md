@@ -46,3 +46,41 @@ Enforced by:
 - Tests: `notePopoverPlacement.test.ts` (invariants loop), `layoutUtils.test.ts`
   (slot / gap budget)
 - Decision: ADR-0049 (supersedes ADR-0039)
+
+---
+
+## LN-002 — Cross-line note host line
+
+Scope: note text for annotations on the typing page, the editor selection
+view, and the editor preview.
+
+Invariants:
+1. **Candidates.** The host is chosen from the first fragment of the annotated
+   range and the first fragment after it that has text (the "next fragment").
+   Later lines are not considered. A blank-line fragment (only `\n`) has pixel
+   width 0 when `charEdges` is present and is skipped when looking for the
+   next fragment that has text.
+2. **Rule 1.** If there is only one fragment, or no later fragment has text,
+   the note is on the first fragment.
+3. **Rule 2.** If the first fragment starts at the beginning of its visual
+   line, the note is on the first fragment.
+4. **Rule 3.** If the first fragment starts in the middle of its line and its
+   pixel width is at least `NOTE_HOST_SIMILAR_WIDTH_RATIO` (90%) of the next
+   fragment's pixel width, the note is on the first fragment.
+5. **Rule 4.** Otherwise, the note is on the next fragment.
+6. **One host line.** Each annotation with note text has exactly one host line,
+   and its note text is never shown on more than one line. `left` and `width`
+   come from the host fragment before any typing-page width extension. The
+   editor may temporarily hide the note that is being edited or re-anchored.
+7. **Highlight.** Highlight bands still cover every fragment of the annotated
+   range.
+8. **Measurement.** Host selection does not change per-character measurement.
+
+Enforced by:
+- Selection: `apps/web/src/components/annotated-text/layoutUtils.ts`
+  (`selectNoteHost`, `NOTE_HOST_SIMILAR_WIDTH_RATIO`), called by `buildLineData`
+- Tests: `apps/web/src/components/annotated-text/layoutUtils.test.ts`
+  (`buildLineData cross-line note host`)
+- Local browser probe: `apps/web/scripts/note-host-probe.mjs`
+  (`pnpm --filter @echotype/web probe:note-host`, N1–N10)
+- Decision: ADR-0053
