@@ -35,9 +35,9 @@ Active capability: (maintenance) Polish & UX improvements
 
 ## Now working on (describe ONLY the in-progress item)
 - Goal (one line): maintenance polish (no active gated phase)
-- Sub-steps done: Link previews Phase 1–3 (banner `b881ca1` / `7a4d32e`; share assets `a6b1124`)
-- Next step: owner priority (e.g. textarea padding scroll polish if pursued)
-- Related decisions: ADR-0041
+- Sub-steps done: Unified course content length 5–5000 and Edit keeps mode (`bd42086`, ADR-0047)
+- Next step: collection ownership and mode consistency on course writes (Known debt)
+- Related decisions: ADR-0047
 
 ## Contract pointers (don't memorize, go read the source)
 - Stats metrics (definitions/formulas only): docs/STATS.md (Any-key mode: §1.6, ADR-0045; retained-text accuracy and paste: §1.7, ADR-0046)
@@ -47,8 +47,8 @@ Active capability: (maintenance) Polish & UX improvements
 - Last-practice winner (read-time): apps/api/src/modeLastPractice.ts
 - Collection rollup: packages/shared/categoryRollup.ts, apps/api/src/routes/categories.ts
 - Session types/API: packages/shared/session.ts, apps/api/src/routes/sessions.ts, apps/api/src/sessionStats.ts (`usedAnyKey`, ADR-0045)
-- Types/validation: packages/shared/course.ts, packages/shared/category.ts
-- Course + collection routes: apps/api/src/routes/courses.ts, apps/api/src/routes/categories.ts (PUT preserves categoryId when omitted — ADR-0037; moves via PATCH /courses/category)
+- Types/validation: packages/shared/course.ts, packages/shared/category.ts (course content length 5–5000 via validateCourseContentLength — ADR-0047)
+- Course + collection routes: apps/api/src/routes/courses.ts, apps/api/src/routes/categories.ts (PUT preserves categoryId when omitted — ADR-0037; moves via PATCH /courses/category; PUT does not write mode (ADR-0047))
 - Typing UI: apps/web/src/pages/TypingPage.tsx
 - Typing alignment and modes (strict / forgiving / anyKey): apps/web/src/lib/typingAlign.ts (ADR-0020, ADR-0045; `clampTyped` and `gradeAligned`: ADR-0046)
 - Typing Night mode (shell only): apps/web/src/lib/nightMode.ts, NightModeProvider.tsx; Tailwind `serika` tokens in `apps/web/tailwind.config.js`; probe `apps/web/scripts/night-mode-probe.mjs` (ADR-0033 palette; ADR-0036 tab-memory override)
@@ -96,6 +96,7 @@ Active capability: (maintenance) Polish & UX improvements
 | Course stats | Timer visit abandoned via external close before end modal | Same as above | intentional (Phase 6) | ADR-0014 |
 | Course stats | WPM uses English 5-chars-per-word for all scripts; no Chinese (CPM) line | MVP single formula (STATS.md §2); Chinese-primary product not in scope | future if Chinese courses ship | ADR-0006 |
 | Course mgmt | Collection detail in-page search | MVP: sort only on detail; mode list has global search | future polish | ADR-0013 |
+| Course mgmt | POST/PUT categoryId not checked for ownership or course–collection mode match | PATCH /courses/category checks; POST/PUT do not; out of scope of the length change | next maintenance item | ADR-0047 |
 | Course mgmt | Full markdown in description (headings, `[text](url)` syntax) | Phase 3 plain text + URL linkify on typing/collection detail only; no markdown renderer | future polish if users paste rich notes | ADR-0011 |
 | Typing | English course + accidental IME shows red diff only, no explicit "switch to English" guidance | Phase 3 chose IME-as-valid-input (ADR-0008) over kickoff #7 banner/pause; red diff implies the error | future polish / real-usage feedback | ADR-0008 |
 | Typing | Immersive mode: no keydown refocus after textarea blur — user must click passage | MVP: amber overlay + passage mousedown refocus (`3d0f3e9`); global keydown refocus deferred | future polish if self-testing reports friction | ADR-0021 |

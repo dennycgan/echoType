@@ -283,7 +283,7 @@
 ---
 
 ## ADR-0009 — Course mode locked by list route; editor Step 1 read-only
-- Status: Accepted (2026-06-22)
+- Status: Accepted (2026-06-22); partially superseded by ADR-0047 (2026-12-21)
 - Commit/PR anchor: da5d54d
 - Plain summary (owner reads this): Short vs Article is chosen on the mode list
   page (or Home), not inside the course editor. Once you open New/Edit, mode is
@@ -920,7 +920,7 @@
 ---
 
 ## ADR-0018 — Course editor: client-side .txt import with `{phrase}{annotation}` markers
-- Status: Accepted (2026-07-06)
+- Status: Accepted (2026-07-06); partially superseded by ADR-0047 (2026-12-21)
 - Commit/PR anchor: aa65d7d
 - Plain summary: Users can load course text from a local .txt file in the editor;
   plain text fills the content field only, while an optional `{phrase}{annotation}`
@@ -2443,4 +2443,82 @@
 - Supersedes / superseded-by: partially supersedes ADR-0006 (accuracy
   denominator; charCount excludes paste) and ADR-0020 (Forgiving accuracy
   denominator).
+
+---
+
+## ADR-0047 — Course content length independent of mode; Edit never changes mode
+- Status: Accepted (2026-12-21)
+- Commit/PR anchor: bd42086
+- Plain summary: Short and Article are now just your own labels. Every course,
+  in either mode, accepts 5–5000 characters, counted after extra blank lines and
+  leading/trailing whitespace are cleaned up. Editing a course never changes its
+  mode: the mode is set when the course is created, and only a future "move
+  between modes" feature may change it. Existing courses are unchanged.
+- Context: ADR-0009 locked mode by list route partly because Short (5–500) and
+  Article (200–5000) overlapped at 200–500, so the route had to decide which
+  range validated the text. After months of real use the owner decided mode is
+  purely the user's own classification, not a size category. ADR-0018 made .txt
+  import validate against the locked mode's range. `PUT /courses/:id` and the
+  guest store wrote whatever `mode` the request carried; only the UI prevented a
+  change, and the mode-specific length ranges were a partial, accidental guard.
+- Decision:
+  1. **Length rule** — `COURSE_CONTENT_MIN = 5` and `COURSE_CONTENT_MAX = 5000`
+     replace `SHORT_MIN/SHORT_MAX/ARTICLE_MIN/ARTICLE_MAX`.
+     `validateCourseContentLength(content)` normalizes whitespace internally and
+     returns `content_required` (0), `content_too_short` (1–4) or
+     `content_too_long` (>5000). Step 1, pre-submit, the API, .txt import and
+     onboarding catalog validation all use this one function.
+  2. **API** — still HTTP 422, checked after whitespace normalization (not in
+     Zod). Error id `content_length_violation` replaces `mode_length_violation`.
+  3. **.txt import** — `parseAnnotatedTxt(raw)`; the mode argument is removed
+     (it only selected length bounds). The parser parses; the editor owns mode.
+  4. **Step 1 counter** — shows the normalized length,
+     `N / 5000 characters, incl. spaces and line breaks`, the same value Step 1
+     validation uses. Normalized text is still written back only on Next
+     (ADR-0030 unchanged).
+  5. **Mode ownership** — `UpdateCourseInput` has no `mode`; unknown keys are
+     stripped, so an older client that still sends `mode` is not rejected.
+     `PUT /courses/:id` and `updateGuestCourse` keep the stored mode.
+     `useSaveCourse` takes a create/edit union (create → `CreateCourseInput`,
+     edit → `UpdateCourseInput`). A user course's mode is set at create;
+     ordinary Edit never changes it; in future only an explicit cross-mode move
+     may change it. Onboarding materialization
+     (`apps/api/prisma/fixtures/materializeCourse.ts`) writes the same mode it
+     looked up by (`userId + mode + title`) and is not a mode migration.
+  6. **Data** — no migration; existing courses fit (old ranges ⊂ 5–5000). No
+     DB-level immutability on `mode`, so a future move is not blocked.
+- Rejected alternatives:
+  - Set the four old constants to equal values — still expresses per-mode
+    rules that only happen to match; invites drift and "Short mode requires
+    5–5000" copy.
+  - Move the length check into Zod (400) — Zod sees pre-normalize content, so
+    Step 1 and the server would disagree near the bounds.
+  - Reject a PUT whose mode differs from the stored mode (422) — an editor left
+    open while a future move happens would fail to save content; PUT not owning
+    mode gives one clear writer.
+  - Keep the raw-length counter — `/ 5000` could show 5003 while Next is enabled.
+- Consequences:
+  - `Course.mode` is the only source of truth for Short vs Article (list routes,
+    `GET ?mode=`, collections, `@@unique([userId, mode, title])`, list indexes,
+    modeLastPractice); length can no longer imply a mode.
+  - A future cross-mode move needs its own endpoint (plus a guest equivalent)
+    and must decide collection membership, title collisions under
+    `@@unique([userId, mode, title])`, and refreshing modeLastPractice for both
+    modes. It needs no content re-validation.
+  - The counter may not grow on a just-typed trailing space, a fourth
+    consecutive newline or a whitespace-only line.
+  - Deploy API before web. Old web + new API saves anything valid under the old
+    rules; if a request hits the new length error, old web does not know
+    `content_length_violation` and shows its generic error (normally blocked
+    client-side first).
+  - Verification: shared schema test (`UpdateCourseInput` drops `mode`) and
+    guest store test (update keeps mode and collection). API PUT verified by
+    code review; there is no API route test harness.
+  - Known gap, not addressed here: POST/PUT `categoryId` is not checked for
+    ownership or mode match (PATCH `/courses/category` is). Tracked in STATE
+    Known debt.
+- Supersedes / superseded-by: partially supersedes ADR-0009 (length-overlap
+  rationale only; route-locked mode and read-only editor mode stay) and
+  ADR-0018 (import validated against the locked mode's range; marker format
+  stays).
 

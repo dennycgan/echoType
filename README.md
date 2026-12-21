@@ -39,7 +39,7 @@ The stack is conventional React/Node/Postgres. The interesting choices are aroun
 |-------|--------|-----|
 | Workspace | **pnpm monorepo** | `apps/web`, `apps/api`, and `packages/shared` — one install, shared contracts and onboarding catalog, filtered scripts (`pnpm --filter @echotype/…`). |
 | Language | **TypeScript end-to-end** | Shared contracts across web, API, and a common types package. Inclusive range-index off-by-one bugs are caught at compile time, not in misaligned overlays. |
-| Contracts | **Zod in a shared package** | Same course and annotation payload parsing on client and server; mode-length rules live next to the types the editor imports. |
+| Contracts | **Zod in a shared package** | Same course and annotation payload parsing on client and server; content-length rules live next to the types the editor imports. |
 | API + DB | **Fastify 5 + Prisma + PostgreSQL** | Small REST surface; courses own annotations replaced atomically inside one database transaction on update. |
 | Anchor snapshots | **Server-derived only** | Clients send character indices and note text; the API derives the anchored substring at save time so stored snapshots cannot be spoofed. |
 | Overlay layout | **Mirror measurement + global indices** | A hidden mirror measures per-character `offsetTop` for visual-line breaks and per-glyph `getBoundingClientRect` for horizontal edges (charEdges); annotations are stored as global indices. Post-layout width rules widen note labels and separate touching highlight bands without re-measuring on each keystroke. |
