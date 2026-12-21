@@ -3,6 +3,7 @@ import {
   formatCountdown,
   presetLabel,
 } from '../../lib/sessionTimer';
+import { TimerIcon } from './TimerIcon';
 
 export type SessionTimerStripPhase = 'idle' | 'configuring' | 'armed' | 'running';
 
@@ -85,8 +86,9 @@ export function SessionTimerStrip({
           type="button"
           data-testid="session-timer-set"
           onClick={onOpenConfig}
-          className="rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-serika-border dark:bg-serika-surface dark:text-serika-sub dark:hover:bg-serika-raised"
+          className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-serika-border dark:bg-serika-surface dark:text-serika-sub dark:hover:bg-serika-raised"
         >
+          <TimerIcon className="h-[18px] w-[18px] shrink-0" />
           Set session timer
         </button>
       </div>
@@ -97,15 +99,17 @@ export function SessionTimerStrip({
     <div data-testid="session-timer-strip" className="max-w-full px-1 py-1 text-right text-sm">
       {phase === 'running' && remainingSec != null && (
         <>
-          <p className="text-slate-600 dark:text-serika-sub" aria-live="polite">
-            <span aria-hidden>⏱ </span>
-            <span className="font-mono">{formatCountdown(remainingSec)}</span> left
-            {paused && (
-              <>
-                <span className="text-slate-400 dark:text-serika-sub"> · </span>
-                <span>Paused</span>
-              </>
-            )}
+          <p className="flex items-center justify-end gap-1.5 text-slate-600 dark:text-serika-sub" aria-live="polite">
+            <TimerIcon className="h-[18px] w-[18px] shrink-0" />
+            <span>
+              <span className="font-mono">{formatCountdown(remainingSec)}</span> left
+              {paused && (
+                <>
+                  <span className="text-slate-400 dark:text-serika-sub"> · </span>
+                  <span>Paused</span>
+                </>
+              )}
+            </span>
           </p>
           <ExitCountdownHint />
         </>
@@ -113,12 +117,15 @@ export function SessionTimerStrip({
 
       {phase === 'armed' && armedMinutes != null && (
         <>
-          <p className="text-slate-600 dark:text-serika-sub">
-            <span className="font-medium text-slate-800 dark:text-serika-sub">
-              {presetLabel(armedMinutes)}
+          <p className="flex items-center justify-end gap-1.5 text-slate-600 dark:text-serika-sub">
+            <TimerIcon className="h-[18px] w-[18px] shrink-0" />
+            <span>
+              <span className="font-medium text-slate-800 dark:text-serika-sub">
+                {presetLabel(armedMinutes)}
+              </span>
+              <span className="text-slate-400 dark:text-serika-sub"> · </span>
+              Start typing to begin
             </span>
-            <span className="text-slate-400 dark:text-serika-sub"> · </span>
-            Start typing to begin
           </p>
           <ExitCountdownHint />
         </>

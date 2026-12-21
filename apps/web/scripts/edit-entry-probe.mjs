@@ -1466,6 +1466,148 @@ async function e30(browser) {
   }
 }
 
+async function iconMetrics(container) {
+  return container.evaluate((root) => {
+    const icons = [...root.querySelectorAll('svg[aria-hidden="true"]')];
+    const svg = icons[0];
+    if (!svg) return { count: icons.length };
+    const iconRect = svg.getBoundingClientRect();
+    const textNodes = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.textContent.trim() && !svg.contains(node)) textNodes.push(node);
+    }
+    let textRect = null;
+    if (textNodes.length > 0) {
+      const range = document.createRange();
+      range.setStart(textNodes[0], 0);
+      const last = textNodes[textNodes.length - 1];
+      range.setEnd(last, last.textContent.length);
+      textRect = range.getBoundingClientRect();
+    }
+    const next = svg.nextElementSibling;
+    const gap = textRect ? textRect.left - iconRect.right : null;
+    const iconCenter = iconRect.top + iconRect.height / 2;
+    const textCenter = textRect ? textRect.top + textRect.height / 2 : null;
+    const iconColor = getComputedStyle(svg).color;
+    const textColorSource = textNodes[0]?.parentElement ?? root;
+    const row = root.closest('button, p') ?? root;
+    return {
+      count: icons.length,
+      width: iconRect.width,
+      height: iconRect.height,
+      focusable: svg.getAttribute('focusable'),
+      gap,
+      centerDiff: textCenter == null ? null : Math.abs(iconCenter - textCenter),
+      iconColor,
+      textColor: getComputedStyle(textColorSource).color,
+      containerColor: getComputedStyle(row).color,
+      firstChildIsIcon: root.firstElementChild === svg || svg.parentElement === root && root.firstElementChild === svg,
+      svgIsFirst: (() => {
+        const first = [...root.childNodes].find((n) => n.nodeType === Node.ELEMENT_NODE || (n.nodeType === Node.TEXT_NODE && n.textContent.trim()));
+        return first === svg;
+      })(),
+      text: root.textContent,
+      nextTag: next?.tagName ?? null,
+    };
+  });
+}
+
+async function assertIcon(container, label, { checkTextColor = true } = {}) {
+  const m = await iconMetrics(container);
+  assert(m.count === 1, `${label}: exactly one svg[aria-hidden="true"], got ${m.count}`);
+  assert(Math.abs(m.width - 18) < 0.5 && Math.abs(m.height - 18) < 0.5, `${label}: icon is 18px, got ${m.width}x${m.height}`);
+  assert(m.focusable === 'false', `${label}: icon focusable=false, got ${m.focusable}`);
+  assert(m.svgIsFirst, `${label}: icon is before the text`);
+  assert(m.gap != null && Math.abs(m.gap - 6) <= 1, `${label}: gap between icon and text is 6px, got ${m.gap}`);
+  assert(m.centerDiff != null && m.centerDiff <= 1, `${label}: icon and text vertical centers differ by <= 1px, got ${m.centerDiff}`);
+  if (checkTextColor) {
+    assert(m.iconColor === m.textColor, `${label}: icon color ${m.iconColor} matches text color ${m.textColor}`);
+  }
+  return m;
+}
+
+async function e31(browser) {
+  fs.mkdirSync(SHOT_DIR, { recursive: true });
+  const shots = [];
+  for (const scheme of ['light', 'dark']) {
+    const { context, page, state } = await createPage(browser, { colorScheme: scheme });
+    try {
+      await openTyping(page, courseId, true);
+      const dark = await page.evaluate(() => document.documentElement.classList.contains('dark'));
+      assert(dark === (scheme === 'dark'), `E31 ${scheme}: document dark class is ${dark}`);
+
+      const button = page.getByTestId('session-timer-set');
+      const idle = await assertIcon(button, `E31 ${scheme} idle`);
+      const name = await button.evaluate((el) => {
+        // Accessible name from visible text, excluding aria-hidden descendants.
+        const clone = el.cloneNode(true);
+        clone.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
+        return clone.textContent.trim();
+      });
+      assert(
+        (await page.getByRole('button', { name: 'Set session timer', exact: true }).count()) === 1,
+        `E31 ${scheme}: accessible name is "Set session timer"`,
+      );
+      assert(name === 'Set session timer', `E31 ${scheme}: button text is "Set session timer", got ${JSON.stringify(name)}`);
+      const height = await button.evaluate((el) => el.getBoundingClientRect().height);
+      assert(Math.abs(height - 38) <= 0.5, `E31 ${scheme}: button height is 38px, got ${height}`);
+      const buttonColor = await button.evaluate((el) => getComputedStyle(el).color);
+      assert(idle.iconColor === buttonColor, `E31 ${scheme}: icon color ${idle.iconColor} matches button text color ${buttonColor}`);
+
+      await page.getByTestId('session-timer-hide').click();
+      const collapsed = page.getByTestId('session-timer-show');
+      await collapsed.waitFor();
+      assert((await collapsed.locator('svg').count()) === 0, `E31 ${scheme}: collapsed control has no icon`);
+      await collapsed.click();
+
+      const idleShot = path.join(SHOT_DIR, `e31-${scheme}-idle.png`);
+      await page.getByTestId('session-timer-set').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: idleShot, fullPage: true });
+      shots.push(idleShot);
+
+      await page.getByTestId('session-timer-set').click();
+      await page.getByRole('button', { name: '30 min', exact: true }).click();
+      await page.getByTestId('session-timer-confirm').click();
+      await page.getByText('Start typing to begin').waitFor();
+      const armedLine = page.getByTestId('session-timer-strip').locator('p').first();
+      // The duration label inside the armed line is darker than the line itself.
+      // Compare the icon with the line color, which the icon inherits.
+      const armed = await assertIcon(armedLine, `E31 ${scheme} armed`, { checkTextColor: false });
+      const armedColor = await armedLine.evaluate((el) => getComputedStyle(el).color);
+      assert(armed.iconColor === armedColor, `E31 ${scheme}: armed icon color ${armed.iconColor} matches line color ${armedColor}`);
+      assert((await armedLine.innerText()).includes('30 min · Start typing to begin'), `E31 ${scheme}: armed line text`);
+      const armedShot = path.join(SHOT_DIR, `e31-${scheme}-armed.png`);
+      await page.screenshot({ path: armedShot, fullPage: true });
+      shots.push(armedShot);
+
+      await typeText(page, 'The');
+      const runningLine = page.locator('[data-testid="session-timer-strip"] p[aria-live="polite"]');
+      await runningLine.waitFor();
+      const running = await assertIcon(runningLine, `E31 ${scheme} running`, { checkTextColor: false });
+      const runningText = (await runningLine.innerText()).replace(/\s+/g, ' ').trim();
+      const liveText = (await runningLine.evaluate((el) => el.textContent)).replace(/\s+/g, ' ').trim();
+      assert(!runningText.includes('⏱') && !liveText.includes('⏱'), `E31 ${scheme}: running line no longer contains emoji, got ${JSON.stringify(liveText)}`);
+      assert(/^\d{1,2}:\d{2} left$/.test(liveText), `E31 ${scheme}: aria-live text is "MM:SS left", got ${JSON.stringify(liveText)}`);
+      const runningColor = await runningLine.evaluate((el) => getComputedStyle(el).color);
+      assert(running.iconColor === runningColor, `E31 ${scheme}: running icon color ${running.iconColor} matches line color ${runningColor}`);
+      const runningShot = path.join(SHOT_DIR, `e31-${scheme}-running.png`);
+      await page.screenshot({ path: runningShot, fullPage: true });
+      shots.push(runningShot);
+
+      console.log(
+        `E31 ${scheme}: idle height=${height.toFixed(2)} gap=${idle.gap.toFixed(2)} centerDiff=${idle.centerDiff.toFixed(2)} color=${idle.iconColor}; armed gap=${armed.gap.toFixed(2)} centerDiff=${armed.centerDiff.toFixed(2)}; running gap=${running.gap.toFixed(2)} centerDiff=${running.centerDiff.toFixed(2)} text=${JSON.stringify(liveText)}`,
+      );
+      assertNoExternal(state, `E31 ${scheme}`);
+    } finally {
+      await context.close();
+    }
+  }
+  console.log(`E31 screenshots: ${shots.join(', ')}`);
+  console.log('E31 PASS');
+}
+
 const scenarios = {
   E1: e1,
   E2: e2,
@@ -1497,6 +1639,7 @@ const scenarios = {
   E28: e28,
   E29: e29,
   E30: e30,
+  E31: e31,
 };
 
 async function main() {
