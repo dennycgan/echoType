@@ -541,7 +541,7 @@
 ---
 
 ## ADR-0014 — Course stats: persistence policy, phases, list UI, timer, pause
-- Status: Accepted (2026-06-24)
+- Status: Accepted (2026-06-24); paused-countdown behavior when a new segment starts revised by ADR-0051
 - Commit/PR anchor: c9421bd (Phase 2 persistence); 2b0e443 (Phase 3 collection rollup); fd15f5d (Phase 1 STATS + loops display); d58ed9b (Phase 4 card stats UI + tags); `691e0a1` (Phase 5 stats sorts + leave-dialog fix); `0aa8ebb` (Phase 6 session timer strip + countdown-end modal); `17a450f` (Phase 7 pause/resume)
 - Plain summary (owner reads this): Course and collection **statistics** are driven by
   explicit **Save session** (`POST /sessions`); formulas live in `docs/STATS.md`.
@@ -2760,4 +2760,124 @@
     as a pixel-level dead zone is corrected here.
 - Supersedes / superseded-by: partially supersedes the root-cause explanation
   in ADR-0038; ADR-0038 slack value remains in effect.
+
+---
+
+## ADR-0051 — Typing page: Edit this course link, background session snapshot, and paused countdown fix
+- Status: Accepted (2026-12-21)
+- Commit/PR anchor: 26a59f5 (paused countdown fix); 3649902 (Edit this course)
+- Plain summary (owner reads this): The typing page has an "Edit this course"
+  text link after the course title, styled like "Export .txt". It opens the
+  course editor immediately. A signed-in user's current practice is saved in
+  the background. A guest with progress is asked before that progress is
+  discarded. A started countdown freezes when Edit is clicked and continues
+  from the remaining time on the next accepted keystroke.
+- Context: Editing a course from the typing page should use the same editor as
+  the course-card Edit action and leave the user on the typing page with the
+  saved course. Unsaved practice and a running countdown need defined behavior
+  while the editor is open. Starting a fresh session while the countdown was
+  paused previously cleared the pause without recalibrating the countdown, so
+  the paused duration was subtracted from the remaining time.
+- Decision:
+  1. **Entry.** Add an "Edit this course" link button after the title on the
+     typing page. It reuses `CourseEditorModal` and `useSaveCourse`.
+  2. **Visibility.** Signed-in users see the link on every course. Guests see
+     it only on courses that are not read-only. The visibility rules for Edit
+     on course cards are unchanged.
+  3. **Click behavior.** The editor opens immediately.
+     - Signed-in user with progress: the current practice segment is captured
+       as a snapshot and saved in the background, with no confirmation.
+     - Guest with progress: a confirmation asks "Editing this course will
+       discard your current progress. Continue?". Confirming discards the
+       progress and opens the editor.
+     - No progress: the editor opens directly.
+     IME composition ignores the click. The link is disabled while the
+     timer-end dialog is open or a manual session save is pending.
+  4. **Input blocking.** While the editor is open, and while a snapshot
+     exists, all typing input is rejected. `isTypingInputAccepted` makes this
+     decision, including the paths where a keystroke or paste would resume the
+     countdown. Existing guards for manual save, the timer-end dialog, and the
+     Any-key boundary save remain separate.
+  5. **Countdown.** Clicking Edit freezes a countdown that has started. It
+     stays frozen after the editor closes. The first keystroke after input is
+     accepted again continues from the remaining time.
+  6. **Snapshot status.** While the editor is closed and the snapshot is
+     saving, the page shows "Saving your session…". If saving fails, the page
+     shows "Couldn't save your session from before editing." with Retry and
+     Discard. A failed snapshot blocks leaving the page for a signed-in user,
+     and Save and leave in the leave confirmation saves the snapshot. While a
+     request for the snapshot is in progress, Retry and Save and leave cannot
+     submit it again. The snapshot save does not retry automatically
+     (`retry: 0`).
+  7. **Course cache.** After a course is saved, `useSaveCourse` writes the new
+     course synchronously into the single-course cache through
+     `courseCache.ts` (`['course', id]` for signed-in users and
+     `['guest-course', id]` for guests). Existing list invalidation remains.
+  8. **Layout.**
+     - The link follows the title and is outside `<h1>`.
+     - On the same line, it aligns with the title on the text baseline. The
+       gap comes from a space with `word-spacing: 8px`.
+     - When it does not fit, it wraps to the next line and aligns with the
+       left edge of the title.
+     - Adding the link does not change the height of `<h1>`.
+     - It shares `typingTextLinkClass()` with "Export .txt", in both the
+       enabled and disabled states.
+     - The control remains a `<button>` because it performs an action on the
+       page.
+  9. **Revision of ADR-0014.** When a new practice segment starts while the
+     countdown is paused (manual Save, or the Any-key mode-switch save), the
+     countdown first recalibrates its start from the remaining time and then
+     leaves the paused state. The paused duration is no longer subtracted.
+     The fix is commit `26a59f5`.
+- Rationale:
+  - Edit is a course-management action, in the same category as Export .txt,
+    so it uses the text-link style instead of the bordered button used for
+    practice actions.
+  - This is the second place that saves practice automatically, after
+    ADR-0045.
+  - Opening the editor immediately and saving in the background was chosen
+    because the click must respond at once.
+  - The background save cannot reuse `submitMutation`, because that mutation
+    clears the input and moves focus after a successful save.
+  - There is no automatic retry because the request that saves practice is
+    not idempotent and could create duplicate records.
+  - Input stays read-only while a snapshot exists, so the page has at most one
+    unsaved practice segment at any time.
+  - The countdown uses the freeze approach. Continuing the countdown during
+    editing was rejected because it could reach zero during editing and the
+    timer-end dialog would cover the editor. Returning to the unstarted state
+    was rejected because it would discard time already used.
+- Why this layout is not an LN entry and has no guard: this styling is written
+  in class names and is not a geometry constant. The only check that verifies
+  it is a Playwright test that does not run in CI. The two links share one
+  style function, which keeps them consistent through the code structure. If a
+  later style change breaks this, it can be promoted to an LN entry.
+- Rejected alternatives:
+  - Bordered button style, the same as Set session timer.
+  - Placing the button inside `<h1>`.
+  - Creating the gap with `ml-3`, which adds an indent after the link wraps.
+  - Saving first and then opening the editor, which delays the response to
+    the click.
+  - Pausing during editing and resuming when the editor closes.
+  - Resetting progress only when the course body changed.
+  - Discarding the snapshot immediately when saving fails.
+  - Letting the countdown continue during editing, or returning it to the
+    unstarted state.
+  - Hiding Edit for guests on course cards as well.
+  - Preserving newer statistics from the cache when writing the saved course.
+- Consequences:
+  - A signed-in user who opens the editor and cancels, or changes nothing,
+    still creates a practice record, which may be short.
+  - A guest with progress sees a confirmation when clicking Edit.
+  - A manual retry can still create a duplicate record if the response is lost.
+  - If the user goes back in the browser or closes the tab while the
+    background save is in progress, and that save fails, this practice is
+    lost.
+  - The saved course response replaces the single-course cache entry,
+    including its statistics, so those statistics can lag briefly behind a
+    background session save; the typing page does not show cumulative course
+    statistics.
+- Supersedes / superseded-by: revises the paused-countdown behavior of
+  ADR-0014 for starting a new practice segment; the rest of ADR-0014 remains
+  in effect.
 
