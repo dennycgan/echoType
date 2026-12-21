@@ -23,8 +23,8 @@ export const NOTE_EXTEND_THRESHOLD_PX = 24;
 export const NOTE_MIN_GAP_PX = 4;
 /**
  * Safety margin added to the found minimal width.
- * Covers sim (`wrappedLineCount`) vs `-webkit-line-clamp` dead zones (measured
- * ≥3px on mixed IPA+CJK notes, 2026-08); 6px leaves headroom beyond that floor.
+ * Kept at 6px (ADR-0038). Punctuation line-break mismatches are handled by
+ * the glue rules in `tokenizeForWrap` (ADR-0050), not by this margin.
  */
 export const NOTE_WRAP_SLACK_PX = 6;
 
@@ -41,6 +41,25 @@ export type NoteExtensionOptions = {
 const CJK_CHAR_RE = /[\u2E80-\u9FFF\uF900-\uFAFF\u3040-\u30FF\uAC00-\uD7AF\u3000-\u303F\uFF00-\uFFEF]/;
 
 type WrapToken = { text: string; spaceBefore: boolean };
+
+// Characters that must not start a line (UAX #14), glued to the previous token.
+const NO_BREAK_BEFORE = new Set([
+  ...',.;:!?/)]}',
+  ...'，。、；：！？）》」』】〉〕',
+  ...'”’',
+  '"',
+  "'",
+  '-',
+]);
+
+// Characters that must not end a line (UAX #14), glued to the following token.
+const NO_BREAK_AFTER = new Set([
+  ...'([{',
+  ...'（《「『【〈〔',
+  ...'“‘',
+  '"',
+  "'",
+]);
 
 function tokenizeForWrap(text: string): WrapToken[] {
   const tokens: WrapToken[] = [];
@@ -65,12 +84,37 @@ function tokenizeForWrap(text: string): WrapToken[] {
     }
   }
   flushWord();
-  return tokens;
+  return glueLineBreakProhibitions(tokens);
+}
+
+/**
+ * Merge tokens across boundaries where the browser does not allow a line break
+ * (ADR-0050). A space between tokens keeps the break opportunity.
+ * Merges chain, so `义` + `）` + `/` becomes one token.
+ * Straight quotes `"` and `'` are in both sets (UAX #14 LB19), so neither side
+ * breaks unless a space separates them.
+ */
+function glueLineBreakProhibitions(tokens: WrapToken[]): WrapToken[] {
+  const glued: WrapToken[] = [];
+  for (const token of tokens) {
+    const prev = glued[glued.length - 1];
+    if (prev && !token.spaceBefore) {
+      const first = [...token.text][0]!;
+      const prevLast = [...prev.text].at(-1)!;
+      if (NO_BREAK_BEFORE.has(first) || NO_BREAK_AFTER.has(prevLast)) {
+        prev.text += token.text;
+        continue;
+      }
+    }
+    glued.push({ ...token });
+  }
+  return glued;
 }
 
 /**
  * Greedy word-wrap simulation matching the note box (white-space: normal):
- * breaks at spaces and between CJK characters; wrap-point spaces collapse.
+ * breaks at spaces and between CJK characters, except where punctuation
+ * prohibits a break; wrap-point spaces collapse.
  * Returns Infinity when a single token is wider than `widthPx` (unbreakable).
  */
 export function wrappedLineCount(

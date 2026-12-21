@@ -14,6 +14,12 @@ const makeMeasure = (ppc: number) => (text: string) => text.length * ppc;
 // Default synthetic stub: 10px per char.
 const measure10 = makeMeasure(10);
 
+// Approximate JetBrains Mono 12px widths: Latin letters, IPA, and ASCII
+// punctuation are 7.22px; CJK characters and full-width punctuation are 12px.
+const CJK_STUB_RE = /[\u2E80-\u9FFF\uF900-\uFAFF\u3040-\u30FF\uAC00-\uD7AF\u3000-\u303F\uFF00-\uFFEF]/;
+const measureMono = (text: string) =>
+  [...text].reduce((sum, ch) => sum + (CJK_STUB_RE.test(ch) ? 12 : 7.22), 0);
+
 const note = (id: string, left: number, width: number, text: string): Note => ({
   id,
   left,
@@ -40,6 +46,71 @@ describe('wrappedLineCount', () => {
 
   it('returns Infinity for an unbreakable word wider than the line', () => {
     assert.equal(wrappedLineCount('abcdefghij', 99, measure10), Infinity);
+  });
+
+  // The Buried Giant, beneath: Chromium at 67.48px lays out 3 lines
+  // (`bɪniːθ ` / `"在...之` / `下"`). The old simulator kept the opening quote
+  // on the first line and reported 2 lines, so extension was skipped.
+  it('beneath note at its phrase width needs more than 2 lines', () => {
+    assert.ok(wrappedLineCount('bɪniːθ "在...之下"', 67.48, measureMono) > 2);
+  });
+
+  // ADR-0038 conspires sample: Chromium at 178px lays out 3 lines
+  // (`kənspaɪə/暗中配合（非贬` / `义）/ 原意-共谋；图谋（一般贬` / `义）`).
+  // The old simulator broke between `）` and `/` and reported 2 lines.
+  it('conspires note at 178px needs more than 2 lines', () => {
+    assert.ok(
+      wrappedLineCount('kənspaɪə/暗中配合（非贬义）/ 原意-共谋；图谋（一般贬义）', 178, measureMono) > 2,
+    );
+  });
+
+  // Glued punctuation units are unbreakable. When the unit is wider than the
+  // line, wrappedLineCount returns Infinity. The old tokenizer could split
+  // these units and returned a finite line count at the widths below.
+  it('opening straight quote stays with the following character: "在', () => {
+    assert.equal(wrappedLineCount('"在', 15, measureMono), Infinity);
+  });
+
+  it('closing straight quote stays with the preceding character: 下"', () => {
+    assert.equal(wrappedLineCount('下"', 15, measureMono), Infinity);
+  });
+
+  it('closing punctuation and slash stay together: 义）/', () => {
+    assert.equal(wrappedLineCount('义）/', 25, measureMono), Infinity);
+  });
+
+  it('opening full-width parenthesis stays with the following character: （非', () => {
+    assert.equal(wrappedLineCount('（非', 20, measureMono), Infinity);
+  });
+
+  it('opening angle bracket stays with the following character: 〈中', () => {
+    assert.equal(wrappedLineCount('〈中', 20, measureMono), Infinity);
+  });
+
+  it('opening tortoise-shell bracket stays with the following character: 〔中', () => {
+    assert.equal(wrappedLineCount('〔中', 20, measureMono), Infinity);
+  });
+
+  it('closing angle bracket stays with the preceding character: 文〉', () => {
+    assert.equal(wrappedLineCount('文〉', 20, measureMono), Infinity);
+  });
+
+  it('closing tortoise-shell bracket stays with the preceding character: 文〕', () => {
+    assert.equal(wrappedLineCount('文〕', 20, measureMono), Infinity);
+  });
+
+  // Hyphen must not start a line, so `意-` is one unit (19.22px in the stub).
+  // At 15px that unit is wider than the line. The old tokenizer could put `-`
+  // at the start of a line and returned 3 lines.
+  // A break after the hyphen remains allowed: `原意-` / `共谋` fits at 32px.
+  it('hyphen stays with the preceding character and does not start a line: 原意-共谋', () => {
+    assert.equal(wrappedLineCount('意-共', 15, measureMono), Infinity);
+    assert.equal(wrappedLineCount('原意-共谋', 32, measureMono), 2);
+  });
+
+  // Chromium at 60px: `aaaa ` / `〈中文〉原` / `意` (3 lines).
+  it('angle-bracket sample at 60px matches the browser line count', () => {
+    assert.equal(wrappedLineCount('aaaa 〈中文〉原意', 60, measureMono), 3);
   });
 });
 
@@ -166,35 +237,61 @@ describe('extendNoteWidths', () => {
     assert.equal(out[0]!.width, 50 + NOTE_WRAP_SLACK_PX);
   });
 
-  it('mixed IPA+CJK with long unbreakable token: sim-fits within hardCap (slack regression)', () => {
-    // Regression (2026-08 TypingPage audit): note like
-    // "kənspaɪə/暗中配合（非贬义）/ 原意-共谋；图谋（一般贬义）" extended to
-    // newWidth=180 (slack=2) while Chromium -webkit-line-clamp still needed
-    // ~181px (dead zone ≥3px). Default slack raised 2→6. This suite is
-    // pure-function (no DOM); it cannot reproduce webkit overflow — it locks
-    // that extension still runs, stays ≤ hardCap, sim reports ≤2 lines, and
-    // default slack is 4px wider than an explicit wrapSlackPx:2 pass.
+  it('mixed IPA+CJK conspires note: punctuation breaks match the browser and slack stays 6', () => {
+    // Rewritten for ADR-0050. ADR-0038 attributed the conspires truncation to
+    // a pixel dead zone and checked only that the simulator reported <= 2
+    // lines at the extended width. Chromium at 178px actually lays this note
+    // out on 3 lines because `/` cannot start a line after `）`.
+    // The old simulator reported 2 lines at 178px.
     const text = 'kənspaɪə/暗中配合（非贬义）/ 原意-共谋；图谋（一般贬义）';
     const left = 405;
     const phraseWidth = 87;
     const containerWidth = 832;
     const hardCap = containerWidth - left; // 427; single note on the line
+    assert.ok(wrappedLineCount(text, 178, measureMono) > 2);
+
     const withDefault = extendNoteWidths(
       [note('conspires', left, phraseWidth, text)],
       containerWidth,
-      measure10,
+      measureMono,
     );
     const withSlack2 = extendNoteWidths(
       [note('conspires', left, phraseWidth, text)],
       containerWidth,
-      measure10,
+      measureMono,
       { wrapSlackPx: 2 },
     );
     assert.ok(withDefault[0]!.width > phraseWidth);
     assert.ok(withDefault[0]!.width <= hardCap);
-    assert.ok(wrappedLineCount(text, withDefault[0]!.width, measure10) <= 2);
+    assert.ok(wrappedLineCount(text, withDefault[0]!.width, measureMono) <= 2);
     assert.equal(withDefault[0]!.width - withSlack2[0]!.width, NOTE_WRAP_SLACK_PX - 2);
     assert.equal(NOTE_WRAP_SLACK_PX, 6);
+  });
+
+  it('beneath note extends into the gap before illusory and fits two lines', () => {
+    // The Buried Giant typing page: beneath phrase width 67.48px, left 363.06;
+    // illusory left 478.75, so hardCap = 478.75 - 4 - 363.06 = 111.69.
+    // Gap 48.20px > 24px. Chromium needs about 72.5px to fit two lines.
+    // The old simulator left the width at 67.48px.
+    const text = 'bɪniːθ "在...之下"';
+    const phraseWidth = 67.48;
+    const left = 363.06;
+    const nextLeft = 478.75;
+    const hardCap = nextLeft - 4 - left;
+    const out = extendNoteWidths(
+      [
+        note('abyss', 305.22, 48.2, 'əˈbɪs'),
+        note('beneath', left, phraseWidth, text),
+        note('illusory', nextLeft, 77.13, "ɪ'luːzəri"),
+      ],
+      832,
+      measureMono,
+    );
+    const width = out[1]!.width;
+    assert.ok(width > phraseWidth);
+    assert.ok(width <= hardCap);
+    assert.ok(wrappedLineCount(text, width, measureMono) <= 2);
+    assert.ok(left + width <= nextLeft - 4);
   });
 
   it('respects extendThresholdPx override from opts', () => {
