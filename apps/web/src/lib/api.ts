@@ -10,7 +10,7 @@ import type {
   CreateCourseInput,
   CreateSessionInput,
   CreateSessionResponse,
-  ModeIssue,
+  CourseContentLengthIssue,
   PracticeSummaryDTO,
   SessionDTO,
   UpdateCategoryInput,
@@ -29,12 +29,12 @@ const BASE = '/api';
 export type CourseApiErrorCode =
   | 'annotation_validation_error'
   | 'content_validation_error'
-  | 'mode_length_violation'
+  | 'content_length_violation'
   | string;
 
 export type CourseApiErrorBody = {
   error: CourseApiErrorCode;
-  issues?: Array<AnnotationIssue | ContentIssue | ModeIssue>;
+  issues?: Array<AnnotationIssue | ContentIssue | CourseContentLengthIssue>;
 };
 
 /** Structured API failure so the editor can branch on status + error code. */

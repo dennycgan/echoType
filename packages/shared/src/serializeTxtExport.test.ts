@@ -152,7 +152,7 @@ describe('serializeAnnotatedTxt — round-trip with parseAnnotatedTxt', () => {
       const exported = serializeAnnotatedTxt(
         makeInput({ content: c.content, annotations: c.annotations }),
       );
-      const parsed = parseAnnotatedTxt(bodyOf(exported), 'SHORT');
+      const parsed = parseAnnotatedTxt(bodyOf(exported));
       assert.equal(parsed.ok, true, !parsed.ok ? parsed.error : '');
       if (!parsed.ok) throw new Error('unreachable');
       assert.equal(parsed.content, c.content);

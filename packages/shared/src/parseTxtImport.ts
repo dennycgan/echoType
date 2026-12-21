@@ -1,15 +1,11 @@
 import {
-  ARTICLE_MAX,
-  ARTICLE_MIN,
   MAX_ANNOTATIONS,
   NOTE_TEXT_MAX,
-  SHORT_MAX,
-  SHORT_MIN,
   formatContentIssueMessage,
   normalizeCourseWhitespace,
   validateContentCharacters,
+  validateCourseContentLength,
   type AnnotationInput,
-  type CourseMode,
 } from './course.js';
 
 // Parser for the .txt import marker syntax: {phrase}{note}. The note pair must
@@ -17,7 +13,7 @@ import {
 // written into `content` verbatim at their scan position, so duplicate phrases
 // get distinct, correct indices without any indexOf-style search. Output plugs
 // straight into CreateCourseInput: endIndex is inclusive, indices are UTF-16
-// code units (same convention as the annotation editor's buildPayload).
+// code units (same convention as the annotation editor's buildCreatePayload / buildUpdatePayload).
 //
 // v1 has no escape syntax: curly braces cannot appear in plain text at all.
 
@@ -45,7 +41,7 @@ function missingNoteError(phrase: { text: string; line: number }): ParseTxtFailu
   );
 }
 
-export function parseAnnotatedTxt(raw: string, mode: CourseMode): ParseTxtResult {
+export function parseAnnotatedTxt(raw: string): ParseTxtResult {
   // Whitespace-normalize BEFORE scanning so annotation indices are computed on
   // the final content. Blank-line runs never span '{' / '}' (braces are not
   // whitespace), so marker positions survive normalization intact.
@@ -127,10 +123,9 @@ export function parseAnnotatedTxt(raw: string, mode: CourseMode): ParseTxtResult
     return fail(`Line ${issueLine}: ${formatContentIssueMessage(contentIssue)}`);
   }
 
-  const len = content.length;
-  const [min, max] = mode === 'SHORT' ? [SHORT_MIN, SHORT_MAX] : [ARTICLE_MIN, ARTICLE_MAX];
-  if (len < min || len > max) {
-    return fail(`Content is ${len} characters — ${mode} mode requires ${min}–${max} characters`);
+  const lengthIssue = validateCourseContentLength(content);
+  if (lengthIssue) {
+    return fail(lengthIssue.message);
   }
 
   return { ok: true, content, annotations };

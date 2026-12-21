@@ -1,29 +1,28 @@
 import {
   validateAnnotations,
   validateContentCharacters,
-  validateMode,
+  validateCourseContentLength,
   formatContentIssueMessage,
   type AnnotationIssue,
-  type CourseMode,
-  type CreateCourseInput,
+  type AnnotationInput,
+  type UpdateCourseInput,
 } from '@echotype/shared';
 import {
   STEP3_NO_ANNOTATION_MESSAGE,
   mapAnnotationIssueMessage,
-  mapModeIssueMessage,
 } from './annotationMessages';
 import type { DraftAnnotation } from './useCourseEditor';
 
 export type PreSubmitFailure =
   | { kind: 'd5' }
   | { kind: 'content'; message: string }
-  | { kind: 'mode'; message: string }
+  | { kind: 'content_length'; message: string }
   | { kind: 'annotation'; issues: AnnotationIssue[]; messages: string[]; highlightLocalId: number | null };
 
 export type PreSubmitResult = { ok: true } | ({ ok: false } & PreSubmitFailure);
 
 export function runPreSubmitValidation(
-  payload: CreateCourseInput,
+  payload: UpdateCourseInput,
   annotations: DraftAnnotation[],
   needAnnotation: boolean | null,
 ): PreSubmitResult {
@@ -36,9 +35,9 @@ export function runPreSubmitValidation(
     return { ok: false, kind: 'content', message: formatContentIssueMessage(contentIssue) };
   }
 
-  const modeIssue = validateMode(payload.content, payload.mode as CourseMode);
-  if (modeIssue) {
-    return { ok: false, kind: 'mode', message: mapModeIssueMessage(modeIssue) };
+  const lengthIssue = validateCourseContentLength(payload.content);
+  if (lengthIssue) {
+    return { ok: false, kind: 'content_length', message: lengthIssue.message };
   }
 
   const annPayload = payload.annotations ?? [];
@@ -59,7 +58,7 @@ export function runPreSubmitValidation(
 export function annotationIssuesFromApi(
   issues: AnnotationIssue[],
   annotations: DraftAnnotation[],
-  payloadAnnotations: CreateCourseInput['annotations'],
+  payloadAnnotations: AnnotationInput[] | undefined,
 ): { messages: string[]; highlightLocalId: number | null } {
   const list = payloadAnnotations ?? [];
   return {

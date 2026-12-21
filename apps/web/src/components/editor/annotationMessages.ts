@@ -1,6 +1,6 @@
 // User-facing validation copy for the annotation editor.
 
-import type { AnnotationIssue, AnnotationIssueCode, ModeIssue } from '@echotype/shared';
+import type { AnnotationIssue, AnnotationIssueCode } from '@echotype/shared';
 import type { DraftAnnotation } from './useCourseEditor';
 
 export { formatContentIssueMessage } from '@echotype/shared';
@@ -76,10 +76,6 @@ export function formatNotePreview(noteText: string, fallbackIndex: number): stri
 
 export function formatOverlapMessage(noteText: string, fallbackIndex: number): string {
   return `Overlaps existing annotation "${formatNotePreview(noteText, fallbackIndex)}". Pick different anchors.`;
-}
-
-export function mapModeIssueMessage(issue: ModeIssue): string {
-  return issue.message;
 }
 
 export function mapAnnotationIssueMessage(

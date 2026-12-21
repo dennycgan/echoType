@@ -3,15 +3,15 @@ import { describe, it } from 'node:test';
 import { MAX_ANNOTATIONS, NOTE_TEXT_MAX } from './course.js';
 import { parseAnnotatedTxt } from './parseTxtImport.js';
 
-function expectOk(raw: string, mode: 'SHORT' | 'ARTICLE' = 'SHORT') {
-  const result = parseAnnotatedTxt(raw, mode);
+function expectOk(raw: string) {
+  const result = parseAnnotatedTxt(raw);
   assert.equal(result.ok, true, `expected ok, got: ${!result.ok ? result.error : ''}`);
   if (!result.ok) throw new Error('unreachable');
   return result;
 }
 
-function expectError(raw: string, expected: string, mode: 'SHORT' | 'ARTICLE' = 'SHORT') {
-  const result = parseAnnotatedTxt(raw, mode);
+function expectError(raw: string, expected: string) {
+  const result = parseAnnotatedTxt(raw);
   assert.equal(result.ok, false, 'expected an error');
   if (result.ok) throw new Error('unreachable');
   assert.equal(result.error, expected);
@@ -158,23 +158,52 @@ describe('parseAnnotatedTxt — business-rule prechecks (shared constants)', () 
     );
   });
 
-  it('rejects content longer than the SHORT mode range', () => {
-    expectError(
-      'x'.repeat(501),
-      'Content is 501 characters — SHORT mode requires 5–500 characters',
-    );
+  it('accepts content of 501 characters', () => {
+    const r = expectOk('x'.repeat(501));
+    assert.equal(r.content.length, 501);
   });
 
-  it('rejects content shorter than the ARTICLE mode range', () => {
+  it('rejects content shorter than the course minimum', () => {
     expectError(
       '{空山}{note}',
-      'Content is 2 characters — ARTICLE mode requires 200–5000 characters',
-      'ARTICLE',
+      'Text must contain at least 5 characters.',
     );
   });
 
-  it('accepts content at the SHORT minimum boundary', () => {
+  it('accepts content at the course minimum boundary', () => {
     const r = expectOk('{abcde}{note}');
     assert.equal(r.content, 'abcde');
+  });
+
+  it('rejects content of 4 characters', () => {
+    expectError('x'.repeat(4), 'Text must contain at least 5 characters.');
+  });
+
+  for (const length of [199, 200, 500, 5000]) {
+    it(`accepts content of ${length} characters`, () => {
+      const r = expectOk('x'.repeat(length));
+      assert.equal(r.content.length, length);
+    });
+  }
+
+  it('rejects content of 5001 characters', () => {
+    expectError('x'.repeat(5001), 'Text cannot exceed 5000 characters.');
+  });
+
+  it('rejects empty content as required', () => {
+    expectError('', 'Text content is required.');
+  });
+
+  it('rejects whitespace-only content as required', () => {
+    expectError('   \n\n  ', 'Text content is required.');
+  });
+
+  it('accepts 5000 characters followed by trailing spaces', () => {
+    const r = expectOk(`${'x'.repeat(5000)}   `);
+    assert.equal(r.content.length, 5000);
+  });
+
+  it('rejects abc followed by 2 trailing spaces', () => {
+    expectError('abc  ', 'Text must contain at least 5 characters.');
   });
 });

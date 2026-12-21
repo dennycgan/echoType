@@ -1,5 +1,5 @@
 import type { AnnotationDTO, CourseMode } from './course.js';
-import { ARTICLE_MAX, ARTICLE_MIN, deriveAnchoredText, SHORT_MAX, SHORT_MIN } from './course.js';
+import { deriveAnchoredText, validateCourseContentLength } from './course.js';
 import { categoryRollupFromMembers } from './categoryRollup.js';
 import type { CategoryDTO } from './category.js';
 import type { CourseDTO } from './course.js';
@@ -366,15 +366,7 @@ export function validateOnboardingCatalog(
 
   for (const course of catalog.courses) {
     const len = course.content.length;
-    if (course.mode === 'SHORT' && (len < SHORT_MIN || len > SHORT_MAX)) {
-      issues.push({
-        code: 'content_length',
-        courseStableId: course.stableId,
-        mode: course.mode,
-        length: len,
-      });
-    }
-    if (course.mode === 'ARTICLE' && (len < ARTICLE_MIN || len > ARTICLE_MAX)) {
+    if (validateCourseContentLength(course.content)) {
       issues.push({
         code: 'content_length',
         courseStableId: course.stableId,

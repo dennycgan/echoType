@@ -82,7 +82,7 @@ describe('prepareCourseContent — applies whitespace normalization', () => {
 
 describe('parseAnnotatedTxt — whitespace normalization before indexing', () => {
   it('keeps a blank line and anchors indices on the normalized content', () => {
-    const r = parseAnnotatedTxt('{空山}{note}不见人\n\n{返景}{note2}入深林', 'SHORT');
+    const r = parseAnnotatedTxt('{空山}{note}不见人\n\n{返景}{note2}入深林');
     assert.equal(r.ok, true);
     if (!r.ok) throw new Error('unreachable');
     assert.equal(r.content, '空山不见人\n\n返景入深林');
@@ -93,7 +93,7 @@ describe('parseAnnotatedTxt — whitespace normalization before indexing', () =>
   });
 
   it('compresses 4+ newlines and trims edges before computing indices', () => {
-    const r = parseAnnotatedTxt('\n\n空山不见人\n\n\n\n{返景}{note}入深林\n\n', 'SHORT');
+    const r = parseAnnotatedTxt('\n\n空山不见人\n\n\n\n{返景}{note}入深林\n\n');
     assert.equal(r.ok, true);
     if (!r.ok) throw new Error('unreachable');
     assert.equal(r.content, '空山不见人\n\n\n返景入深林');
@@ -102,7 +102,7 @@ describe('parseAnnotatedTxt — whitespace normalization before indexing', () =>
   });
 
   it('blanks whitespace-only lines before computing indices', () => {
-    const r = parseAnnotatedTxt('空山不见人\n   \n{返景}{note}入深林', 'SHORT');
+    const r = parseAnnotatedTxt('空山不见人\n   \n{返景}{note}入深林');
     assert.equal(r.ok, true);
     if (!r.ok) throw new Error('unreachable');
     assert.equal(r.content, '空山不见人\n\n返景入深林');

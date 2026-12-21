@@ -9,6 +9,7 @@ import {
   _clearGuestStoreForTests,
   createGuestCourse,
   ensureGuestStoreSeeded,
+  updateGuestCourse,
   isGuestReadOnlyCourse,
   isGuestTempCourseId,
   listGuestCategories,
@@ -54,6 +55,34 @@ describe('guestCoursesStore', () => {
     assert.equal(course.categoryId, null);
     assert.equal(isGuestTempCourseId(course.id), true);
     assert.equal(isGuestReadOnlyCourse(course.id), false);
+  });
+
+  it('keeps stored mode and collection when a guest update includes a different mode', () => {
+    const seeded = ensureGuestStoreSeeded();
+    const course = createGuestCourse({
+      title: 'Collection member',
+      content: 'abcde',
+      mode: 'SHORT',
+    });
+    const stored = JSON.parse(storage.get(GUEST_COURSES_STORAGE_KEY) ?? '{}');
+    const record = stored.courses.find((c: { id: string }) => c.id === course.id);
+    record.categoryId = GUEST_SHORT_COLLECTION_ID;
+    storage.set(GUEST_COURSES_STORAGE_KEY, JSON.stringify(stored));
+    assert.ok(seeded.categories.some((c) => c.id === GUEST_SHORT_COLLECTION_ID));
+
+    const inputWithDifferentMode = {
+      title: 'Collection member edited',
+      content: 'x'.repeat(501),
+      mode: 'ARTICLE',
+    };
+    const updated = updateGuestCourse(course.id, inputWithDifferentMode);
+
+    assert.equal(updated.mode, 'SHORT');
+    assert.equal(updated.categoryId, GUEST_SHORT_COLLECTION_ID);
+    assert.equal(updated.title, 'Collection member edited');
+    assert.equal(updated.content.length, 501);
+    assert.ok(listGuestCourses('SHORT').some((c) => c.id === course.id));
+    assert.equal(listGuestCourses('ARTICLE').some((c) => c.id === course.id), false);
   });
 
   it('does not treat stable onboarding id shape as a guest temp course', () => {

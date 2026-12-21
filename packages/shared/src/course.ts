@@ -4,14 +4,10 @@ import { CourseStatsDTO } from './courseStats.js';
 export const CourseMode = z.enum(['SHORT', 'ARTICLE']);
 export type CourseMode = z.infer<typeof CourseMode>;
 
-// Short and Article ranges intentionally OVERLAP (200-500). Mode is the user's
-// own classification of "is this a self-contained piece?", not a hard size cut,
-// so a 350-char text can legitimately be either. Each mode is validated only
-// against its own [min, max]; the two are NOT mutually exclusive.
-export const SHORT_MIN = 5;
-export const SHORT_MAX = 500;
-export const ARTICLE_MIN = 200;
-export const ARTICLE_MAX = 5000;
+// Short and Article are user-chosen classifications. Every course uses the
+// same content-length range, independent of mode.
+export const COURSE_CONTENT_MIN = 5;
+export const COURSE_CONTENT_MAX = 5000;
 
 export const MAX_ANNOTATIONS = 200;
 export const NOTE_TEXT_MAX = 500;
@@ -38,22 +34,25 @@ export const AnnotationDTO = z.object({
 });
 export type AnnotationDTO = z.infer<typeof AnnotationDTO>;
 
-// Shared shape for create + edit. Both go through the same multi-step editor,
-// so they accept the same payload; the route decides create vs atomic replace.
-// NOTE: content length is intentionally NOT constrained here. Mode-length is a
-// business rule (does this text fit the chosen mode?), not a payload-shape rule,
-// so it lives in validateMode() and is rejected with 422 — the same class as
+// Shared shape for create + edit. Both go through the same multi-step editor.
+// Create sets the course mode. Edit does not own mode: UpdateCourseInput omits
+// it, and unknown keys (including a mode sent by an older client) are stripped.
+// NOTE: content length is intentionally NOT constrained here. Content length is a
+// business rule, not a payload-shape rule, so it lives in
+// validateCourseContentLength() and is rejected with 422 — the same class as
 // annotation rules — instead of Zod's 400. Zod here only guards the *shape*.
 const courseFields = {
   title: z.string().trim().min(1, 'title is required').max(200),
   content: z.string(),
-  mode: CourseMode,
   categoryId: z.string().cuid().nullish(),
   description: z.string().trim().max(DESCRIPTION_MAX).nullish(),
   annotations: z.array(AnnotationInput).max(MAX_ANNOTATIONS).default([]),
 };
 
-export const CreateCourseInput = z.object(courseFields);
+export const CreateCourseInput = z.object({
+  ...courseFields,
+  mode: CourseMode,
+});
 // Request-payload type (z.input): annotations/categoryId are optional for callers
 // because of .default()/.nullish(); .parse() still yields them fully populated.
 export type CreateCourseInput = z.input<typeof CreateCourseInput>;
@@ -112,52 +111,43 @@ export const CourseTitleAvailabilityDTO = z.object({
 });
 export type CourseTitleAvailabilityDTO = z.infer<typeof CourseTitleAvailabilityDTO>;
 
-// --- Mode-length business rule ------------------------------------------------
+// --- Content-length business rule ---------------------------------------------
 // Same class as annotation rules: the payload shape is valid, but the content
-// length violates the chosen mode's range. Server returns 422; the editor reuses
-// it for pre-submit checks. Ranges overlap on purpose (see SHORT_*/ARTICLE_*).
+// length is outside the course range. Server returns 422; the editor and TXT
+// import reuse the same result. Length is measured after whitespace
+// normalization and does not depend on course mode.
 
-export type ModeIssueCode =
-  | 'short_too_short'
-  | 'short_too_long'
-  | 'article_too_short'
-  | 'article_too_long';
+export type CourseContentLengthIssueCode =
+  | 'content_required'
+  | 'content_too_short'
+  | 'content_too_long';
 
-export type ModeIssue = {
-  code: ModeIssueCode;
+export type CourseContentLengthIssue = {
+  code: CourseContentLengthIssueCode;
   message: string;
 };
 
-// Returns null when the content length fits the chosen mode, otherwise a single
-// structured issue. Each mode is checked only against its own [min, max]; the
-// 200-500 overlap means a 350-char text passes as either SHORT or ARTICLE.
-export function validateMode(content: string, mode: CourseMode): ModeIssue | null {
-  const len = content.length;
-  if (mode === 'SHORT') {
-    if (len < SHORT_MIN) {
-      return {
-        code: 'short_too_short',
-        message: `Short mode requires ${SHORT_MIN}-${SHORT_MAX} characters, got ${len}.`,
-      };
-    }
-    if (len > SHORT_MAX) {
-      return {
-        code: 'short_too_long',
-        message: `Short mode requires ${SHORT_MIN}-${SHORT_MAX} characters, got ${len}.`,
-      };
-    }
-    return null;
-  }
-  if (len < ARTICLE_MIN) {
+// Returns null when the normalized content length is within
+// [COURSE_CONTENT_MIN, COURSE_CONTENT_MAX], otherwise a single structured issue.
+// Normalizes internally so every caller measures the same content that is stored.
+export function validateCourseContentLength(content: string): CourseContentLengthIssue | null {
+  const len = normalizeCourseWhitespace(content).length;
+  if (len === 0) {
     return {
-      code: 'article_too_short',
-      message: `Article mode requires ${ARTICLE_MIN}-${ARTICLE_MAX} characters, got ${len}.`,
+      code: 'content_required',
+      message: 'Text content is required.',
     };
   }
-  if (len > ARTICLE_MAX) {
+  if (len < COURSE_CONTENT_MIN) {
     return {
-      code: 'article_too_long',
-      message: `Article mode requires ${ARTICLE_MIN}-${ARTICLE_MAX} characters, got ${len}.`,
+      code: 'content_too_short',
+      message: `Text must contain at least ${COURSE_CONTENT_MIN} characters.`,
+    };
+  }
+  if (len > COURSE_CONTENT_MAX) {
+    return {
+      code: 'content_too_long',
+      message: `Text cannot exceed ${COURSE_CONTENT_MAX} characters.`,
     };
   }
   return null;

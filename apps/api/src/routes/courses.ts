@@ -9,12 +9,11 @@ import {
   CourseMode,
   type CourseListSort,
   type AnnotationInput,
-  type CourseMode as CourseModeType,
   deriveAnchoredText,
   formatContentIssueMessage,
   prepareCourseContent,
   validateAnnotations,
-  validateMode,
+  validateCourseContentLength,
 } from '@echotype/shared';
 import { prisma } from '../prisma.js';
 import { toOptionalDescription } from '../text.js';
@@ -85,17 +84,13 @@ function rejectInvalidContent(
   return { ok: true, content };
 }
 
-// Mode-length business rule. Shape was already validated by Zod; this rejects a
-// well-formed payload whose content length violates the chosen mode with 422,
+// Content-length business rule. Shape was already validated by Zod; this rejects a
+// well-formed payload whose normalized content length is outside 5–5000 with 422,
 // the same class as annotation rules. Returns true if it replied 422.
-function rejectInvalidMode(
-  reply: FastifyReply,
-  content: string,
-  mode: CourseModeType,
-): boolean {
-  const issue = validateMode(content, mode);
+function rejectInvalidContentLength(reply: FastifyReply, content: string): boolean {
+  const issue = validateCourseContentLength(content);
   if (issue) {
-    reply.status(422).send({ error: 'mode_length_violation', issues: [issue] });
+    reply.status(422).send({ error: 'content_length_violation', issues: [issue] });
     return true;
   }
   return false;
@@ -223,7 +218,7 @@ export async function registerCourseRoutes(app: FastifyInstance) {
     const contentCheck = rejectInvalidContent(reply, body.content);
     if (!contentCheck.ok) return;
     const content = contentCheck.content;
-    if (rejectInvalidMode(reply, content, body.mode as CourseModeType)) return;
+    if (rejectInvalidContentLength(reply, content)) return;
     if (rejectInvalidAnnotations(reply, content, body.annotations)) return;
 
     try {
@@ -254,7 +249,7 @@ export async function registerCourseRoutes(app: FastifyInstance) {
     const contentCheck = rejectInvalidContent(reply, body.content);
     if (!contentCheck.ok) return;
     const content = contentCheck.content;
-    if (rejectInvalidMode(reply, content, body.mode as CourseModeType)) return;
+    if (rejectInvalidContentLength(reply, content)) return;
     if (rejectInvalidAnnotations(reply, content, body.annotations)) return;
 
     const existing = await prisma.course.findFirst({
@@ -275,7 +270,7 @@ export async function registerCourseRoutes(app: FastifyInstance) {
           data: {
             title: body.title,
             content,
-            mode: body.mode as CourseMode,
+            // PUT does not own mode: the course keeps its stored mode.
             // PUT does not own collection membership (that is PATCH /courses/category):
             // absent categoryId = preserve current value; explicit null = clear.
             categoryId: body.categoryId !== undefined ? (body.categoryId ?? null) : existing.categoryId,

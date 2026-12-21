@@ -109,17 +109,17 @@ export function useSaveCourse() {
   const isGuest = useIsGuest();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (args: {
-      mode: 'create' | 'edit';
-      payload: CreateCourseInput;
-      courseId?: string;
-    }): Promise<CourseDTO> => {
-      if (isGuest) {
-        if (args.mode === 'create') return createGuestCourse(args.payload);
-        return updateGuestCourse(args.courseId!, args.payload);
+    mutationFn: async (
+      args:
+        | { mode: 'create'; payload: CreateCourseInput }
+        | { mode: 'edit'; payload: UpdateCourseInput; courseId: string },
+    ): Promise<CourseDTO> => {
+      if (args.mode === 'create') {
+        if (isGuest) return createGuestCourse(args.payload);
+        return api.createCourse(args.payload);
       }
-      if (args.mode === 'create') return api.createCourse(args.payload);
-      return api.updateCourse(args.courseId!, args.payload);
+      if (isGuest) return updateGuestCourse(args.courseId, args.payload);
+      return api.updateCourse(args.courseId, args.payload);
     },
     onSuccess: () => {
       if (isGuest) {

@@ -1,10 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  ARTICLE_MAX,
-  ARTICLE_MIN,
-  SHORT_MAX,
-  SHORT_MIN,
+  COURSE_CONTENT_MAX,
   parseAnnotatedTxt,
   type CourseDTO,
   type CourseMode,
@@ -27,11 +24,10 @@ import {
   formatPurgedAnnotationsMessage,
   MSG_REVIEW_BLOCK,
   MSG_REVIEW_COMPLETE,
-  mapModeIssueMessage,
   formatContentIssueMessage,
 } from './annotationMessages';
 import { ReviewPanel } from './ReviewPanel';
-import type { AnnotationIssue, ContentIssue, ModeIssue } from '@echotype/shared';
+import type { AnnotationIssue, ContentIssue, CourseContentLengthIssue } from '@echotype/shared';
 import { useCourseEditor, type EditorMode, type EditorStep } from './useCourseEditor';
 
 const EDITOR_STEP_TITLE: Record<EditorStep, string> = {
@@ -101,8 +97,8 @@ export function CourseEditorModal({
         ed.applyServerAnnotationIssues(body.issues as AnnotationIssue[]);
         return;
       }
-      if (body?.error === 'mode_length_violation' && body.issues?.[0]) {
-        setSubmitError(mapModeIssueMessage(body.issues[0] as ModeIssue));
+      if (body?.error === 'content_length_violation' && body.issues?.[0]) {
+        setSubmitError((body.issues[0] as CourseContentLengthIssue).message);
         return;
       }
       if (body?.error === 'content_validation_error' && body.issues?.[0]) {
@@ -140,7 +136,7 @@ export function CourseEditorModal({
         setSubmitError(STEP3_NO_ANNOTATION_MESSAGE);
         return;
       }
-      if (pre.kind === 'mode') {
+      if (pre.kind === 'content_length') {
         setSubmitError(pre.message);
         return;
       }
@@ -154,25 +150,36 @@ export function CourseEditorModal({
       }
     }
 
-    const payload = ed.buildPayload();
-    const withCategory =
-      mode === 'create' && presetCategoryId ? { ...payload, categoryId: presetCategoryId } : payload;
+    const callbacks = {
+      onSuccess: (saved: CourseDTO) => onSaved(saved.id),
+      onError: (e: unknown) => {
+        if (e instanceof ApiError) {
+          handleApiError(e);
+          return;
+        }
+        setSubmitError(MSG_NETWORK_ERROR);
+      },
+    };
+
+    if (mode === 'create') {
+      const payload = ed.buildCreatePayload();
+      save.mutate(
+        {
+          mode: 'create',
+          payload: presetCategoryId ? { ...payload, categoryId: presetCategoryId } : payload,
+        },
+        callbacks,
+      );
+      return;
+    }
+
     save.mutate(
       {
-        mode,
-        payload: withCategory,
-        courseId: mode === 'edit' ? course!.id : undefined,
+        mode: 'edit',
+        payload: ed.buildUpdatePayload(),
+        courseId: course!.id,
       },
-      {
-        onSuccess: (saved) => onSaved(saved.id),
-        onError: (e: unknown) => {
-          if (e instanceof ApiError) {
-            handleApiError(e);
-            return;
-          }
-          setSubmitError(MSG_NETWORK_ERROR);
-        },
-      },
+      callbacks,
     );
   }
 
@@ -385,7 +392,7 @@ function Step1({
       return;
     }
 
-    const result = parseAnnotatedTxt(raw, ed.courseMode);
+    const result = parseAnnotatedTxt(raw);
     if (!result.ok) {
       // Keep existing content untouched on failure.
       setImportError(result.error);
@@ -399,12 +406,8 @@ function Step1({
     ed.importParsed(result.content, result.annotations);
   }
 
-  const len = ed.content.length;
+  const len = ed.normalizedContentLength;
   const modeLabel = ed.courseMode === 'SHORT' ? 'Short mode' : 'Article mode';
-  const modeRange =
-    ed.courseMode === 'SHORT'
-      ? `${SHORT_MIN}–${SHORT_MAX} characters`
-      : `${ARTICLE_MIN}–${ARTICLE_MAX} characters`;
   const modeHint =
     ed.courseMode === 'SHORT'
       ? 'Best for quotes, short poems, a single sentence or paragraph'
@@ -427,7 +430,7 @@ function Step1({
       <div className="rounded-md border bg-slate-50 px-3 py-2 dark:border-serika-border dark:bg-serika-raised">
         <p className="text-sm font-medium text-slate-800 dark:text-serika-text">{modeLabel}</p>
         <p className="mt-1 text-xs text-slate-500 dark:text-serika-sub">
-          {modeHint} ({modeRange})
+          {modeHint}
         </p>
         <p className="mt-2 text-xs text-slate-400 dark:text-serika-sub">
           Mode is set by the list you opened this course from and cannot be changed here.
@@ -437,7 +440,7 @@ function Step1({
       <div>
         <div className="flex items-end justify-between gap-2">
           <label htmlFor="step1-content" className="text-sm text-slate-600 dark:text-serika-sub">
-            Text content ({len} characters, incl. spaces and line breaks)
+            Text content ({len} / {COURSE_CONTENT_MAX} characters, incl. spaces and line breaks)
           </label>
           <span className="flex items-center gap-1.5">
             <button

@@ -1,19 +1,17 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  ARTICLE_MAX,
-  ARTICLE_MIN,
-  SHORT_MAX,
-  SHORT_MIN,
   formatContentIssueMessage,
   normalizeCourseWhitespace,
   normalizeLineEndings,
   remapAnnotationIndexAfterLineEndingNormalization,
   validateContentCharacters,
+  validateCourseContentLength,
   type AnnotationInput,
   type AnnotationIssue,
   type CourseDTO,
   type CourseMode,
   type CreateCourseInput,
+  type UpdateCourseInput,
 } from '@echotype/shared';
 import { annotationIssuesFromApi, runPreSubmitValidation, type PreSubmitResult } from './submitValidation';
 import {
@@ -40,10 +38,6 @@ export type EditorStep = 1 | 2 | 3 | 4;
 export type EditorMode = 'create' | 'edit';
 
 export { STEP3_NO_ANNOTATION_MESSAGE } from './annotationMessages';
-
-function lengthOk(mode: CourseMode, len: number): boolean {
-  return mode === 'SHORT' ? len >= SHORT_MIN && len <= SHORT_MAX : len >= ARTICLE_MIN && len <= ARTICLE_MAX;
-}
 
 function resolveInitialEditorState(
   editorMode: EditorMode,
@@ -92,6 +86,8 @@ export interface UseCourseEditor {
   setDescription: (v: string) => void;
   content: string;
   setContent: (v: string) => void;
+  /** Length of whitespace-normalized content, shared by the Step 1 counter and validation. */
+  normalizedContentLength: number;
   courseMode: CourseMode;
 
   needAnnotation: boolean | null;
@@ -124,7 +120,8 @@ export interface UseCourseEditor {
   goBack: () => void;
   isDirty: boolean;
 
-  buildPayload: () => CreateCourseInput;
+  buildCreatePayload: () => CreateCourseInput;
+  buildUpdatePayload: () => UpdateCourseInput;
 
   submitIssueMessages: string[];
   highlightLocalId: number | null;
@@ -268,21 +265,22 @@ export function useCourseEditor(
     if (!v) setAnnotations([]);
   }, []);
 
+  // Normalize once for display and Step 1 validation. This does not write the
+  // normalized text back into the textarea; that still happens on Step 1 Next.
+  const normalizedContent = useMemo(() => normalizeCourseWhitespace(content), [content]);
+  const normalizedContentLength = normalizedContent.length;
+
   const step1Error = useMemo(() => {
     if (!title.trim()) return 'Title is required.';
     // Validate the normalized form — the exact content Step 1 Next writes back
     // and the server stores (whitespace-only content counts as empty).
-    const normalized = normalizeCourseWhitespace(content);
-    if (!normalized) return 'Text content is required.';
-    const contentIssue = validateContentCharacters(normalized);
+    const lengthIssue = validateCourseContentLength(normalizedContent);
+    if (lengthIssue?.code === 'content_required') return lengthIssue.message;
+    const contentIssue = validateContentCharacters(normalizedContent);
     if (contentIssue) return formatContentIssueMessage(contentIssue);
-    if (!lengthOk(courseMode, normalized.length)) {
-      return courseMode === 'SHORT'
-        ? `Short mode needs ${SHORT_MIN}-${SHORT_MAX} characters (currently ${normalized.length}).`
-        : `Article mode needs ${ARTICLE_MIN}-${ARTICLE_MAX} characters (currently ${normalized.length}).`;
-    }
+    if (lengthIssue) return lengthIssue.message;
     return null;
-  }, [title, content, courseMode]);
+  }, [title, normalizedContent]);
 
   const canProceed = useMemo(() => {
     if (step === 1) return step1Error === null;
@@ -352,11 +350,10 @@ export function useCourseEditor(
     );
   }, [editorMode, title, description, content, courseMode, annotations.length, initial, originalAnnotationCount, initialContentNorm]);
 
-  const buildPayload = useCallback(
-    (): CreateCourseInput => ({
+  const buildUpdatePayload = useCallback(
+    (): UpdateCourseInput => ({
       title: title.trim(),
       content,
-      mode: courseMode,
       description: description.trim() || undefined,
       annotations: annotations.map((a) => ({
         startIndex: a.startIndex,
@@ -364,12 +361,20 @@ export function useCourseEditor(
         noteText: a.noteText,
       })),
     }),
-    [title, content, courseMode, description, annotations],
+    [title, content, description, annotations],
+  );
+
+  const buildCreatePayload = useCallback(
+    (): CreateCourseInput => ({
+      ...buildUpdatePayload(),
+      mode: courseMode,
+    }),
+    [buildUpdatePayload, courseMode],
   );
 
   const validateBeforeSave = useCallback((): PreSubmitResult => {
-    return runPreSubmitValidation(buildPayload(), annotations, needAnnotation);
-  }, [buildPayload, annotations, needAnnotation]);
+    return runPreSubmitValidation(buildUpdatePayload(), annotations, needAnnotation);
+  }, [buildUpdatePayload, annotations, needAnnotation]);
 
   const applyAnnotationValidationFeedback = useCallback(
     (issues: AnnotationIssue[], messages: string[], localId: number | null) => {
@@ -382,7 +387,7 @@ export function useCourseEditor(
 
   const applyServerAnnotationIssues = useCallback(
     (issues: AnnotationIssue[]) => {
-      const payload = buildPayload();
+      const payload = buildUpdatePayload();
       const { messages, highlightLocalId: localId } = annotationIssuesFromApi(
         issues,
         annotations,
@@ -390,7 +395,7 @@ export function useCourseEditor(
       );
       applyAnnotationValidationFeedback(issues, messages, localId);
     },
-    [annotations, buildPayload, applyAnnotationValidationFeedback],
+    [annotations, buildUpdatePayload, applyAnnotationValidationFeedback],
   );
 
   return {
@@ -402,6 +407,7 @@ export function useCourseEditor(
     setDescription,
     content,
     setContent,
+    normalizedContentLength,
     courseMode,
     needAnnotation,
     setNeedAnnotation,
@@ -424,7 +430,8 @@ export function useCourseEditor(
     goNext,
     goBack,
     isDirty,
-    buildPayload,
+    buildCreatePayload,
+    buildUpdatePayload,
     submitIssueMessages,
     highlightLocalId,
     validateBeforeSave,
