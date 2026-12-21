@@ -455,7 +455,7 @@ function TypingSession({
 
   function resumeFromPause() {
     if (!pausedRef.current) return;
-    if (countdownStarted && remainingSecRef.current != null) {
+    if (countdownStartedAtRef.current != null && remainingSecRef.current != null) {
       const now = Date.now();
       countdownStartedAtRef.current = now;
       countdownTotalSecRef.current = remainingSecRef.current;
@@ -475,7 +475,8 @@ function TypingSession({
     setPasteRanges([]);
     setActiveMs(0);
     lastActivityAtRef.current = null;
-    clearPaused();
+    // Recalibrate a paused countdown before unpausing, so time spent paused is not subtracted.
+    resumeFromPause();
   }
 
   function startCountdown(minutes: number) {

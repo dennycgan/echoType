@@ -12,6 +12,7 @@
     "test:layout": "node --import tsx --test src/components/annotated-text/*.test.ts",
     "test:typing": "node --import tsx --test src/lib/typingAlign.test.ts src/lib/nightMode.test.ts src/lib/desktopNotice.test.ts",
     "probe:night-mode": "node scripts/night-mode-probe.mjs",
+    "probe:edit-entry": "node scripts/edit-entry-probe.mjs",
     "probe:site-dark": "node scripts/site-dark-probe.mjs",
     "capture:share-image": "node scripts/share-assets-capture.mjs",
     "capture:share-og": "node scripts/share-assets-og.mjs",
