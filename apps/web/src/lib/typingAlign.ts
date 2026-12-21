@@ -118,16 +118,23 @@ export function isPassComplete(
   return target.length > 0 && syncTypedToTarget(typed, target, mode).complete;
 }
 
-function countAlignedErrorsStrict(typed: string, target: string): number {
+export interface AlignedGrade {
+  errors: number; // graded positions that are wrong
+  graded: number; // positions that count toward accuracy
+}
+
+function gradeAlignedStrict(typed: string, target: string): AlignedGrade {
   let u = 0;
   let t = 0;
   let errors = 0;
+  let graded = 0;
 
   while (u < typed.length) {
     if (t < target.length && target[t] === '\n' && typed[u] !== '\n') {
       t++;
       continue;
     }
+    graded++;
     if (t >= target.length) {
       errors++;
       u++;
@@ -138,13 +145,14 @@ function countAlignedErrorsStrict(typed: string, target: string): number {
     t++;
   }
 
-  return errors;
+  return { errors, graded };
 }
 
-function countAlignedErrorsForgiving(typed: string, target: string): number {
+function gradeAlignedForgiving(typed: string, target: string): AlignedGrade {
   let u = 0;
   let t = 0;
   let errors = 0;
+  let graded = 0;
 
   while (u < typed.length) {
     if (t < target.length && target[t] === '\n' && typed[u] !== '\n') {
@@ -152,7 +160,10 @@ function countAlignedErrorsForgiving(typed: string, target: string): number {
       continue;
     }
     if (t >= target.length) {
-      if (!isIgnorableChar(typed.charAt(u))) errors++;
+      if (!isIgnorableChar(typed.charAt(u))) {
+        graded++;
+        errors++;
+      }
       u++;
       continue;
     }
@@ -161,17 +172,54 @@ function countAlignedErrorsForgiving(typed: string, target: string): number {
     const targetCh = target.charAt(t);
 
     if (typedCh === '\n' && targetCh === '\n') {
-      /* ok */
+      /* Enter on a newline target is not graded. */
     } else if (typedCh === '\n') {
+      graded++;
       errors++;
-    } else if (!forgivingPositionMatches(typedCh, targetCh)) {
-      errors++;
+    } else if (!isIgnorableChar(targetCh)) {
+      // Letters, numbers, and symbols (anything that is not whitespace or punctuation).
+      graded++;
+      if (!forgivingCharsMatch(typedCh, targetCh)) errors++;
     }
     u++;
     t++;
   }
 
-  return errors;
+  return { errors, graded };
+}
+
+function gradeAlignedAnyKey(typed: string, target: string): AlignedGrade {
+  let u = 0;
+  let t = 0;
+  let graded = 0;
+
+  while (u < typed.length) {
+    if (t < target.length && target[t] === '\n' && typed[u] !== '\n') {
+      t++;
+      continue;
+    }
+    graded++;
+    if (t >= target.length) {
+      u++;
+      continue;
+    }
+    u++;
+    t++;
+  }
+
+  return { errors: 0, graded };
+}
+
+/** Errors and graded positions for the retained text, using ADR-0007 newline alignment. */
+export function gradeAligned(
+  typed: string,
+  target: string,
+  mode: AlignMode = 'strict',
+): AlignedGrade {
+  if (mode === 'anyKey') return gradeAlignedAnyKey(typed, target);
+  return mode === 'forgiving'
+    ? gradeAlignedForgiving(typed, target)
+    : gradeAlignedStrict(typed, target);
 }
 
 export function countAlignedErrors(
@@ -179,20 +227,23 @@ export function countAlignedErrors(
   target: string,
   mode: AlignMode = 'strict',
 ): number {
-  if (mode === 'anyKey') return 0;
-  return mode === 'forgiving'
-    ? countAlignedErrorsForgiving(typed, target)
-    : countAlignedErrorsStrict(typed, target);
+  return gradeAligned(typed, target, mode).errors;
 }
 
-/** Longest prefix of `value` that syncs cleanly against target (no overflow past target). */
-export function clampTyped(value: string, target: string, mode: AlignMode = 'strict'): string {
-  for (let len = value.length; len >= 0; len--) {
-    const slice = value.slice(0, len);
-    const { targetCursor, typedConsumed } = syncTypedToTarget(slice, target, mode);
-    if (typedConsumed === len && targetCursor <= target.length) return slice;
+/** Longest prefix of `value` that does not run past the end of target (ADR-0006 §1). */
+export function clampTyped(value: string, target: string, _mode: AlignMode = 'strict'): string {
+  let u = 0;
+  let t = 0;
+  while (u < value.length) {
+    if (t < target.length && target[t] === '\n' && value[u] !== '\n') {
+      t++;
+      continue;
+    }
+    if (t >= target.length) break; // target exhausted; the rest is overflow
+    u++;
+    t++;
   }
-  return '';
+  return value.slice(0, u);
 }
 
 function buildTargetStatusesStrict(typed: string, target: string): TargetCharStatus[] {

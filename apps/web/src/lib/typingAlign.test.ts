@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   buildTargetStatuses,
+  clampTyped,
   countAlignedErrors,
+  gradeAligned,
   forgivingCharsMatch,
   forgivingPositionMatches,
   isIgnorableChar,
@@ -210,6 +212,89 @@ describe('forgiving buildTargetStatuses', () => {
     assert.equal(statuses[0], 'correct');
     assert.equal(statuses[1], 'correct');
     assert.equal(statuses[2], 'correct');
+  });
+});
+
+describe('clampTyped', () => {
+  it('drops input past the end of the target', () => {
+    assert.equal(clampTyped('hello!!!', 'hello'), 'hello');
+  });
+
+  it('drops extra characters when the target ends with a newline and Enter was not pressed', () => {
+    assert.equal(clampTyped('abcd', 'abc\n'), 'abc');
+    assert.equal(clampTyped('abc\nX', 'abc\n'), 'abc\n');
+  });
+
+  it('returns input unchanged when it does not run past the target', () => {
+    assert.equal(clampTyped('hel', 'hello'), 'hel');
+    assert.equal(clampTyped('hello', 'hello'), 'hello');
+    assert.equal(clampTyped('a\nb', 'a\nb'), 'a\nb');
+    assert.equal(clampTyped('ab', 'a\nb'), 'ab');
+  });
+
+  it('returns an empty string for empty input', () => {
+    assert.equal(clampTyped('', 'hello'), '');
+    assert.equal(clampTyped('', ''), '');
+  });
+});
+
+describe('gradeAligned', () => {
+  it('strict: counts every occupied position and marks mismatches', () => {
+    assert.deepEqual(gradeAligned('ayc', 'abcd', 'strict'), { errors: 1, graded: 3 });
+  });
+
+  it('strict: Enter on a newline is graded and correct; skipped newlines are not graded', () => {
+    assert.deepEqual(gradeAligned('a\nb', 'a\nb', 'strict'), { errors: 0, graded: 3 });
+    assert.deepEqual(gradeAligned('ab', 'a\nb', 'strict'), { errors: 0, graded: 2 });
+  });
+
+  it('forgiving: only letter positions of the sentence are graded', () => {
+    const target = 'When love beckons to you, follow him.';
+    const typed = 'xxxx xxxx xxxxxxx xx xxx, xxxxxx xxx.';
+    assert.equal(typed.length, target.length);
+    assert.deepEqual(gradeAligned(typed, target, 'forgiving').graded, 29);
+  });
+
+  it('forgiving: Enter on a space is graded and wrong; Enter on a newline is not graded', () => {
+    assert.deepEqual(gradeAligned('a\n', 'a b', 'forgiving'), { errors: 1, graded: 2 });
+    assert.deepEqual(gradeAligned('a\n', 'a\nb', 'forgiving'), { errors: 0, graded: 1 });
+  });
+
+  it('forgiving: punctuation and spaces at ignorable positions are not graded', () => {
+    assert.deepEqual(gradeAligned('hi. there', 'hi, there', 'forgiving'), { errors: 0, graded: 7 });
+    assert.deepEqual(gradeAligned(' ,.', ' ,.', 'forgiving'), { errors: 0, graded: 0 });
+    assert.deepEqual(gradeAligned('a!b', 'a b', 'forgiving'), { errors: 0, graded: 2 });
+  });
+
+  it('forgiving: symbol targets are graded and use the existing match rule', () => {
+    assert.deepEqual(gradeAligned('$+=', '$+=', 'forgiving'), { errors: 0, graded: 3 });
+    assert.deepEqual(gradeAligned('abc', '$+=', 'forgiving'), { errors: 3, graded: 3 });
+    assert.deepEqual(gradeAligned('x', '😀', 'forgiving'), { errors: 1, graded: 1 });
+    for (const [typed, target] of [
+      ['abc', '$+='],
+      ['$+=', '$+='],
+      ['x', '😀'],
+      ['hi. there', 'hi, there'],
+      ['a\n', 'a b'],
+      ['hello!!!', 'hello'],
+      ['hello   ', 'hello'],
+    ] as Array<[string, string]>) {
+      assert.equal(countAlignedErrors(typed, target, 'forgiving'), gradeAligned(typed, target, 'forgiving').errors);
+    }
+  });
+
+  it('anyKey: errors are always 0', () => {
+    assert.equal(gradeAligned('asdfghj', 'Hello, world!', 'anyKey').errors, 0);
+    assert.equal(gradeAligned('hello!!!', 'hello', 'anyKey').errors, 0);
+    assert.equal(gradeAligned('\n\nx', 'a\nb', 'anyKey').errors, 0);
+    assert.deepEqual(gradeAligned('ayc', 'abcd', 'anyKey'), { errors: 0, graded: 3 });
+  });
+
+  it('counts overflow consistently with countAlignedErrors', () => {
+    assert.deepEqual(gradeAligned('hello!!!', 'hello', 'strict'), { errors: 3, graded: 8 });
+    assert.deepEqual(gradeAligned('hello!!!', 'hello', 'forgiving'), { errors: 0, graded: 5 });
+    assert.deepEqual(gradeAligned('helloxyz', 'hello', 'forgiving'), { errors: 3, graded: 8 });
+    assert.deepEqual(gradeAligned('hello!!!', 'hello', 'anyKey'), { errors: 0, graded: 8 });
   });
 });
 

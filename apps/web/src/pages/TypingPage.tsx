@@ -29,7 +29,7 @@ import {
   alignedProgress,
   buildTargetStatuses,
   clampTyped,
-  countAlignedErrors,
+  gradeAligned,
   crossesAnyKeyBoundary,
   isPassComplete,
   nextAlignMode,
@@ -264,6 +264,7 @@ function TypingSession({
   const [loopCount, setLoopCount] = useState(0);
   const [sessionCharCount, setSessionCharCount] = useState(0);
   const [sessionErrorCount, setSessionErrorCount] = useState(0);
+  const [sessionGradedCount, setSessionGradedCount] = useState(0);
   const [pasteRanges, setPasteRanges] = useState<PasteRange[]>([]);
   const [activeMs, setActiveMs] = useState(0);
   /** Stats from the most recent successful Save; shown while user continues typing. */
@@ -424,9 +425,16 @@ function TypingSession({
   );
 
   const liveStats = useMemo(() => {
-    const errors = countAlignedErrors(typed, target, alignMode);
-    const accuracy = typed.length === 0 ? 1 : 1 - errors / typed.length;
-    return { errors, accuracy };
+    const g = gradeAligned(typed, target, alignMode);
+    let accuracy: number | null;
+    if (alignMode === 'anyKey') {
+      accuracy = 1;
+    } else if (g.graded === 0) {
+      accuracy = null;
+    } else {
+      accuracy = 1 - g.errors / g.graded;
+    }
+    return { errors: g.errors, accuracy };
   }, [typed, target, alignMode]);
 
   const elapsedSecWhole = Math.floor(activeMs / 1000);
@@ -458,6 +466,8 @@ function TypingSession({
     setLoopCount(0);
     setSessionCharCount(0);
     setSessionErrorCount(0);
+    setSessionGradedCount(0);
+    pasteMetaRef.current = null;
     setPasteRanges([]);
     setActiveMs(0);
     lastActivityAtRef.current = null;
@@ -526,10 +536,14 @@ function TypingSession({
     }
     const endedAt = new Date();
     const durationSec = Math.max(0, Math.round(activeMs / 1000));
-    const partialErrors = typed.length > 0 ? countAlignedErrors(typed, target, alignMode) : 0;
-    const errorCount = sessionErrorCount + partialErrors;
+    const partial =
+      typed.length > 0
+        ? gradeAligned(typed, target, alignMode)
+        : { errors: 0, graded: 0 };
+    const errorCount = sessionErrorCount + partial.errors;
+    const graded = sessionGradedCount + partial.graded;
     const finalWpm = durationSec > 0 ? sessionCharCount / 5 / (durationSec / 60) : 0;
-    const accuracy = sessionCharCount === 0 ? 1 : 1 - errorCount / sessionCharCount;
+    const accuracy = graded === 0 ? 1 : 1 - errorCount / graded;
 
     return {
       courseId,
@@ -648,8 +662,30 @@ function TypingSession({
     scrollTextareaToCaret(el);
   }, [draft, immersiveMode]);
 
+  /** Range of text inserted by a paste or drop when no paste-event position was recorded. */
+  function pasteRangeFromDiff(before: string, after: string): PasteRange | null {
+    const minLen = Math.min(before.length, after.length);
+    let start = 0;
+    while (start < minLen && before[start] === after[start]) start++;
+
+    let suffix = 0;
+    const suffixLimit = minLen - start;
+    while (
+      suffix < suffixLimit &&
+      before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
+    ) {
+      suffix++;
+    }
+
+    const length = after.length - start - suffix;
+    return length > 0 ? { start, length } : null;
+  }
+
   /** Commit a settled (non-composing) textarea value into the aligned `typed` buffer + stats. */
-  function commitDraft(raw: string) {
+  function commitDraft(raw: string, isPaste: boolean) {
+    const pasteMeta = pasteMetaRef.current;
+    pasteMetaRef.current = null;
+
     if (timerEndOpen || boundarySaveRef.current) return;
 
     const armed = armedMinutesRef.current;
@@ -659,14 +695,20 @@ function TypingSession({
 
     const normalized = clampTyped(raw, target, alignMode);
 
-    if (pasteMetaRef.current) {
-      const { start, end, clipLen } = pasteMetaRef.current;
-      pasteMetaRef.current = null;
-      const replaced = end - start;
-      const netAdded = normalized.length - typed.length + replaced;
-      if (netAdded > 0) {
-        const length = Math.min(clipLen, netAdded);
-        setPasteRanges((ranges) => [...ranges, { start, length }]);
+    if (isPaste) {
+      if (pasteMeta) {
+        const { start, end, clipLen } = pasteMeta;
+        const replaced = end - start;
+        const netAdded = normalized.length - typed.length + replaced;
+        if (netAdded > 0) {
+          const length = Math.min(clipLen, netAdded);
+          setPasteRanges((ranges) => [...ranges, { start, length }]);
+        }
+      } else {
+        const range = pasteRangeFromDiff(typed, normalized);
+        if (range) {
+          setPasteRanges((ranges) => [...ranges, range]);
+        }
       }
     }
 
@@ -676,12 +718,14 @@ function TypingSession({
       lastActivityAtRef.current = now;
     }
 
-    if (normalized.length > typed.length) {
+    if (!isPaste && normalized.length > typed.length) {
       setSessionCharCount((c) => c + (normalized.length - typed.length));
     }
 
     if (isPassComplete(normalized, target, alignMode)) {
-      setSessionErrorCount((c) => c + countAlignedErrors(normalized, target, alignMode));
+      const g = gradeAligned(normalized, target, alignMode);
+      setSessionErrorCount((c) => c + g.errors);
+      setSessionGradedCount((c) => c + g.graded);
       setLoopCount((n) => n + 1);
       setTyped('');
       setDraft('');
@@ -698,7 +742,9 @@ function TypingSession({
     touchActivity();
     // Hold off diff/stats/loop while an IME composition is active; commit on end.
     if ((e.nativeEvent as InputEvent).isComposing || composingRef.current) return;
-    commitDraft(value);
+    const inputType = (e.nativeEvent as InputEvent).inputType ?? '';
+    const isPaste = inputType.startsWith('insertFromPaste') || inputType === 'insertFromDrop';
+    commitDraft(value, isPaste);
   }
 
   function handleCompositionStart() {
@@ -709,10 +755,15 @@ function TypingSession({
     composingRef.current = false;
     const value = e.currentTarget.value;
     setDraft(value);
-    commitDraft(value);
+    // IME commit is never treated as a paste.
+    commitDraft(value, false);
   }
 
   function handlePaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    if (submitMutation.isPending || timerEndOpen || boundarySaveRef.current) {
+      e.preventDefault();
+      return;
+    }
     resumeFromPause();
     touchActivity();
     const el = e.currentTarget;
@@ -1075,6 +1126,7 @@ function TypingSession({
           onCompositionStart={handleCompositionStart}
           onCompositionEnd={handleCompositionEnd}
           onPaste={handlePaste}
+          onDrop={(e) => e.preventDefault()}
           onKeyDown={handleKeyDown}
           onFocus={() => setTypingInputFocused(true)}
           onBlur={() => setTypingInputFocused(false)}
@@ -1209,7 +1261,7 @@ function StatsBar({
 }: {
   durationSec: number;
   wpm: number;
-  accuracy: number;
+  accuracy: number | null;
   progress: number;
   errors: number;
   completedLoops: number | null;
@@ -1218,7 +1270,10 @@ function StatsBar({
     <div className="grid grid-cols-2 gap-2 rounded-md border border-slate-200 bg-white p-3 text-sm dark:border-serika-border dark:bg-serika-surface sm:grid-cols-6">
       <Stat label="time" value={formatTypingDuration(durationSec)} valueTestId="stats-time" />
       <Stat label="wpm" value={wpm.toFixed(1)} wpmInfo />
-      <Stat label="accuracy" value={`${(accuracy * 100).toFixed(1)}%`} />
+      <Stat
+        label="accuracy"
+        value={accuracy === null ? '—' : `${(accuracy * 100).toFixed(1)}%`}
+      />
       <Stat label="progress" value={`${(progress * 100).toFixed(0)}%`} />
       <Stat label="errors" value={String(errors)} />
       <Stat label="loops" value={completedLoops === null ? '—' : String(completedLoops)} />
