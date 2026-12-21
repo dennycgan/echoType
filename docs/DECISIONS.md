@@ -1864,7 +1864,7 @@
 ---
 
 ## ADR-0038 — Note wrap slack raised for line-clamp dead zone (not wrap-model parity)
-- Status: Accepted (2026-08-08)
+- Status: Accepted (2026-08-08); root cause partially superseded by ADR-0050
 - Commit/PR anchor: c2bae94
 - Plain summary (owner reads this): Typing-page note bubbles add a larger
   safety margin (6px) after the wrap simulator picks a width, because the
@@ -2662,4 +2662,102 @@
   - Popover text jumps 9px right on open (left border, not text, aligns with
     the phrase).
 - Supersedes / superseded-by: supersedes ADR-0039
+
+---
+
+## ADR-0050 — Note wrap sim honors line-break prohibitions (corrects ADR-0038 root cause)
+- Status: Accepted (2026-12-21)
+- Commit/PR anchor: 479feb1
+- Plain summary (owner reads this): The note-width simulator now keeps
+  punctuation together with the text it belongs to, the way the browser does.
+  Notes such as `bɪniːθ "在...之下"` were cut off with an ellipsis because the
+  simulator allowed line breaks that the browser does not, and then decided
+  the bubble did not need to widen. The 6px safety margin stays.
+- Context: On the typing page, the note for `{beneath}` in *The Buried Giant*,
+  `bɪniːθ "在...之下"`, showed an ellipsis although the gap to the next note
+  was 48.20px, above the 24px extension threshold, and the width cap before
+  the next note was 111.69px. The bubble stayed at its phrase width, 67.48px.
+  Chromium needs about 72.5px to show this note on two lines.
+
+  At 67.48px the line breaks differed:
+  - Simulator: `bɪniːθ "` / `在...之下"` (2 lines)
+  - Browser: `bɪniːθ` / `"在...之` / `下"` (3 lines)
+
+  The simulator left the opening quote at the end of the first line. The
+  browser moves that quote to the next line. Because the simulator reported
+  2 lines, `extendNoteWidths` returned at `if (fits(note.width)) continue;`.
+  The binary search and the slack were never reached.
+
+  ADR-0038 described a ≥3px difference on the conspires sample
+  `kənspaɪə/暗中配合（非贬义）/ 原意-共谋；图谋（一般贬义）` as a pixel-level
+  dead zone between the simulator and `-webkit-line-clamp`, and raised the
+  slack from 2px to 6px. At 178px the line breaks were:
+  - Simulator: `kənspaɪə/暗中配合（非贬义）` / `/ 原意-共谋；图谋（一般贬义）`
+  - Browser: `kənspaɪə/暗中配合（非贬` / `义）/ 原意-共谋；图谋（一般贬` / `义）`
+
+  The simulator broke between `）` and `/`. The browser does not start a line
+  with `/`. That difference is a line-break rule mismatch. Slack of 6px
+  happened to cover that sample. When the line-break rules disagree and the
+  simulator reports that the current width fits, increasing slack has no
+  effect, because `fits(note.width)` exits before slack is applied.
+
+  Two further mismatches appeared in comparison with Chromium:
+  - `aaaa 〈中文〉原意` at 60px: simulator `aaaa 〈` / `中文〉原意`;
+    Chromium `aaaa ` / `〈中文〉原` / `意`.
+  - The conspires sample at 74.5px: the simulator started a line with `-`
+    (`-共谋；图谋`); Chromium kept the hyphen at the end of `意-`.
+- Decision:
+  1. **Fix tokenization, keep canvas measurement.** `tokenizeForWrap` glues
+     tokens where the browser prohibits a line break. Hidden DOM measurement
+     is not used. `useTextMeasurement` and charEdges are unchanged.
+  2. **Characters that must not start a line** join the previous token when
+     there is no space before them:
+     - ASCII: `, . ; : ! ? / ) ] } -`
+     - CJK and full-width: `，。、；：！？）》」』】〉〕`
+     - closing quotes: `” ’`
+  3. **Characters that must not end a line**: when the previous token ends
+     with one of these and there is no space before the current token, the
+     current token joins the previous token:
+     - ASCII: `( [ {`
+     - CJK and full-width: `（《「『【〈〔`
+     - opening quotes: `“ ‘`
+  4. **Straight quotes `"` and `'` belong to both groups.** Neither side
+     breaks unless a space separates the quote from the neighboring text.
+     This follows UAX #14 LB19 for quotation marks that do not distinguish
+     opening from closing. The cost of a wrong guess is asymmetric: a
+     conservative simulator can make a bubble a few pixels wider, still
+     within hardCap; an optimistic simulator skips extension and leaves the
+     ellipsis.
+  5. **Glue chains.** `义` + `）` + `/` becomes one token. `"在` and `下"`
+     each become one token.
+  6. **Hyphen `-`** is only in the no-break-before group, following UAX #14
+     LB21: no break before `-`, a break after `-` is allowed. A hyphen inside
+     a Latin word such as `well-known` is already inside one word token.
+  7. **Keep `NOTE_WRAP_SLACK_PX = 6`.** Extension structure, hardCap, the
+     24px threshold, the 4px minimum gap, and the typing-page-only
+     `extendNotes` scope are unchanged.
+  8. **Known limitation.** These rules cover common brackets, quotes, and
+     closing punctuation. They are not the complete UAX #14. Number-related
+     rules, the dash `—`, and the ellipsis `…` are not covered. If a note is
+     truncated again, compare the line breaks produced by the simulator and
+     the browser before changing slack.
+- Rejected alternatives:
+  - Raise slack again — slack is skipped when the simulator says the current
+    width already fits.
+  - Hidden DOM `fits()` in production — measurement cost rejected by ADR-0016
+    and ADR-0038.
+  - Decide whether a straight quote is opening or closing from its position —
+    a wrong classification can leave a break that the browser forbids.
+  - Leave `〈〉〔〕` and `-` to the 6px slack — a line-break mismatch can skip
+    extension before slack runs, and the size of the mismatch depends on the
+    text.
+- Consequences:
+  - The beneath note enters extension and widens to about 79px, within the
+    111.69px cap, and shows its full text on two lines.
+  - The simulator is more conservative around the listed punctuation, so some
+    notes can become wider. Extended widths remain limited by hardCap.
+  - ADR-0038 keeps slack at 6px. Its explanation of the conspires difference
+    as a pixel-level dead zone is corrected here.
+- Supersedes / superseded-by: partially supersedes the root-cause explanation
+  in ADR-0038; ADR-0038 slack value remains in effect.
 
