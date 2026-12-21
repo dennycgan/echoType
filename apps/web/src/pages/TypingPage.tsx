@@ -108,6 +108,7 @@ function TypingModeSwitch({
   tooltip,
   className,
   tooltipAlign = 'center',
+  keepTypingFocus = false,
 }: {
   checked: boolean;
   disabled?: boolean;
@@ -120,6 +121,8 @@ function TypingModeSwitch({
   tooltip: ReactNode;
   className?: string;
   tooltipAlign?: 'center' | 'end';
+  /** Prevent mouse down from moving focus away from the typing input. */
+  keepTypingFocus?: boolean;
 }) {
   return (
     <div className={`flex items-center gap-3${className ? ` ${className}` : ''}`}>
@@ -131,6 +134,7 @@ function TypingModeSwitch({
         disabled={disabled || busy}
         data-testid={testId}
         onClick={() => onChange(!checked)}
+        onMouseDown={keepTypingFocus ? (e) => e.preventDefault() : undefined}
         className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 dark:focus-visible:ring-slate-500 dark:focus-visible:ring-offset-serika-bg ${
           disabled
             ? 'disabled:cursor-not-allowed disabled:opacity-40'
@@ -1041,6 +1045,7 @@ function TypingSession({
             label="Immersive mode"
             ariaLabel="About immersive mode"
             testId="immersive-mode"
+            keepTypingFocus
             onChange={handleImmersiveModeChange}
             tooltip={
               <>
