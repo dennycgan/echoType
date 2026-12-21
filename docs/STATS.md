@@ -2,7 +2,7 @@
 
 > Static definitions and formulas for statistical fields only.  
 > UX flows, persistence policy, phases, and tags → `docs/STATE.md` / `docs/DECISIONS.md`.  
-> Primitives: ADR-0006 (charCount), ADR-0007 (newline sync), ADR-0020 (forgiving mode), ADR-0045 (Any-key mode). Code: `apps/web/src/lib/typingAlign.ts`.
+> Primitives: ADR-0006 (charCount), ADR-0007 (newline sync), ADR-0020 (forgiving mode), ADR-0045 (Any-key mode), ADR-0046 (retained-text accuracy, paste excluded from WPM, overflow clamp). Code: `apps/web/src/lib/typingAlign.ts`.
 
 ## 1. Primitives
 
@@ -11,7 +11,9 @@
 Typing stats use **aligned** comparison between user input (`typed`) and course `content` (`target`):
 
 - `syncTypedToTarget(typed, target)` — maps keystrokes to target indices; auto-skips target `\n` when the user did not type Enter (ADR-0007).
-- `countAlignedErrors(typed, target)` — character mismatches under the same skip rules.
+- `gradeAligned(typed, target, mode)` — returns `{ errors, graded }` for the retained text under the same skip rules (ADR-0046). `graded` is the number of positions that count toward accuracy.
+- `countAlignedErrors(typed, target)` — character mismatches under the same skip rules; returns `gradeAligned(typed, target, mode).errors`.
+- `clampTyped(value, target)` — longest prefix of `value` that does not run past the end of `target`, using the same newline auto-skip as ADR-0007. Input past the end of the passage is dropped (ADR-0046).
 - `alignedProgress(typed, target)` — `targetCursor / target.length` where `targetCursor` comes from sync; `0` if `target.length === 0`.
 
 `AlignMode` is `'strict'` (default), `'forgiving'` (typing-page toggle, ADR-0020), or `'anyKey'` (typing-page toggle, ADR-0045). Sync and progress use the **same** walk in all three modes; only error counting and passage coloring differ.
@@ -20,7 +22,9 @@ Typing stats use **aligned** comparison between user input (`typed`) and course 
 
 Optional client toggle on the typing page (`echotype-forgiving-mode` in `localStorage`; default off). Not stored on `TypingSession` rows.
 
-**Unchanged vs strict:** `syncTypedToTarget`, `alignedProgress`, `isPassComplete`, `charCount`, `wpm`, `durationSec`, `loopCount`, and accuracy **denominators** (`typed.length` live; `charCount` at persist).
+**Unchanged vs strict:** `syncTypedToTarget`, `alignedProgress`, `isPassComplete`, `charCount`, `wpm`, `durationSec`, and `loopCount`.
+
+**Accuracy denominator (ADR-0046):** the number of graded positions from `gradeAligned`, not `typed.length` or `charCount`. In forgiving mode, occupied target positions whose target character is whitespace or punctuation are not graded, except when the user typed Enter on a non-newline target. Occupied target positions that are neither whitespace nor punctuation, including symbols such as `$`, `+`, `=`, and emoji, are graded with the existing `forgivingCharsMatch` rule.
 
 **Grading (`countAlignedErrors`, `buildTargetStatuses`):**
 
@@ -29,6 +33,17 @@ Optional client toggle on the typing page (`echotype-forgiving-mode` in `localSt
 | Ignorable — whitespace (`\p{Z}`, including space/tab/newline) or punctuation (`\p{P}`) | Any keystroke at that index is correct (not an error). User still advances through each index (no auto-skip of ignorable slots). |
 | Core — letter (`\p{L}`) or number (`\p{N}`) | Must match. Latin script pairs are case-insensitive (`en` locale lower); other scripts exact. |
 | Newline auto-skip | Same as strict (ADR-0007): target `\n` skipped when user did not type Enter. |
+
+**Graded positions (`gradeAligned`, forgiving):**
+
+| Case | Graded | Wrong |
+|------|--------|-------|
+| Occupied target position that is not whitespace or punctuation, including letters, numbers, symbols, and emoji | yes | `!forgivingCharsMatch` |
+| Enter typed on a non-newline target | yes, regardless of target type | yes |
+| Enter typed on a newline target | no | — |
+| Occupied target position that is whitespace or punctuation, other than the Enter case above | no | — |
+| Target newline skipped because the user did not type Enter | no | — |
+| Input past the end of the target, at the function level | yes and wrong, unless the typed character is whitespace or punctuation | same |
 
 **Live vs persist:** §2.1 and §2 formulas apply; plug in `countAlignedErrors(..., mode)` for `errors` / `errorCount`. Each completed pass adds aligned errors using the mode active at that pass’s completion; trailing partial buffer at Save uses the mode active at persist time. Toggling mid-session re-grades the entire current `typed` buffer under the new mode (reactive `alignMode`).
 
@@ -54,7 +69,7 @@ The Forgiving and Any-key switches are derived from one `AlignMode` value: Forgi
 
 | Case | Any-key result |
 |------|----------------|
-| Errors | `countAlignedErrors` is always `0`. Live accuracy is therefore 100% from the existing formula. |
+| Errors | `countAlignedErrors` is always `0`. Live accuracy is always 100%. |
 | Consumed target index where target is `\n` and the typed character is Enter | `correct-newline` |
 | Any other consumed target index, including Enter on a non-newline target | `correct` |
 | Target `\n` skipped because the user did not type Enter | `skipped-newline` |
@@ -68,6 +83,32 @@ No consumed position is `wrong` or `wrong-enter`. The passage shows the target t
 While an IME composition is active, a Forgiving or Any-key toggle is ignored. While any session save is in flight, including manual Save, the typing textarea is read-only. During that save, the Forgiving and Any-key switches are disabled through the `busy` state of `TypingModeSwitch`, which blocks clicks without the faded disabled appearance. When the timer-end dialog is open, those switches use the normal `disabled` state and fade, as Immersive mode does.
 
 Code: `apps/web/src/lib/typingAlign.ts`, `apps/web/src/pages/TypingPage.tsx`, `apps/api/src/sessionStats.ts`.
+
+### 1.7 Paste
+
+Pasting into the typing input is allowed (ADR-0046). Pasted characters are excluded only from `charCount`, the numerator of WPM. Completed passes and accuracy include pasted content and are calculated as usual.
+
+**Paste commit:** a commit is a paste when the native `input` event's `inputType` starts with `insertFromPaste`, or equals `insertFromDrop`. `handleChange` reads `inputType` and passes `commitDraft(raw, isPaste)`. An IME composition commit is never a paste.
+
+| Data | Rule |
+|------|------|
+| `charCount` (WPM numerator) | A paste commit does not increase `charCount`, regardless of how much text was pasted. Hand-typed characters in the same pass still count. |
+| `loopCount` | A completed pass counts as usual, including a pass that contains pasted text. |
+| `errorCount` and accuracy | A completed pass that contains pasted text is graded as usual. Unfinished input at save is graded as usual. |
+| Active time (`activeMs`) | Unchanged. A paste still counts as activity. |
+| `pasteRanges` | Recorded only for paste commits. |
+
+**Effect on course averages:** Course `avgWpm` and `avgAccuracy` weight each session by `charCount` (§3), and paste commits add nothing to `charCount`. A session that contains only pasted text therefore has weight 0 and does not change either course average. In a session that mixes pasted and hand-typed input, pasted content is graded and can change that session's accuracy; the session then enters the course average weighted by its hand-typed `charCount`. Deleting pasted text before the pass completes or before saving removes it from grading (retained-text accuracy).
+
+**`pasteMetaRef`:** supplies positions for `pasteRanges` only. It does not decide whether a commit is a paste. Every `commitDraft` clears it, including early-return branches. `beginFreshSession()` clears it as well. A non-paste commit clears any leftover `pasteMetaRef` and records no range.
+
+**`pasteRanges`:**
+- When `pasteMetaRef` has a value, the existing position logic records the range.
+- When it has no value, compare the previous `typed` with the clamped `normalized` value: `start` is the length of the common prefix; the common suffix length is the number of equal characters counted from the end, limited to `min(typed.length, normalized.length) - start`; `length = normalized.length - start - common suffix length`. Record the range only when `length > 0`.
+
+**Paste while input is not accepted:** `handlePaste` calls `preventDefault()` when a session save is pending (`submitMutation.isPending`), when the timer-end dialog is open, or while an Any-key boundary save is pending.
+
+**Drag and drop:** text dropped into the typing textarea is blocked by `onDrop={(e) => e.preventDefault()}`.
 
 ### 1.2 Completed pass (loop)
 
@@ -111,9 +152,9 @@ One DB row per persisted session. Field definitions at persist time:
 | `startedAt` | datetime | Timestamp of the first keystroke in this session record. |
 | `endedAt` | datetime | Timestamp when the session record is persisted. |
 | `durationSec` | int | §1.3 from `startedAt`…`endedAt` activity window. |
-| `charCount` | int | Monotonic count of characters **added** to the aligned buffer; backspace does not decrease (ADR-0006). |
-| `errorCount` | int | Sum of `countAlignedErrors` at each completed pass in this record, plus aligned errors in any trailing partial buffer at persist time. |
-| `accuracy` | float [0,1] | `1 - errorCount / charCount` if `charCount > 0`, else `1`. |
+| `charCount` | int | Monotonic count of hand-typed characters **added** to the aligned buffer; backspace does not decrease (ADR-0006). Paste commits do not increase it (ADR-0046, §1.7). It remains the WPM numerator. |
+| `errorCount` | int | Sum of `gradeAligned(...).errors` at each completed pass in this record, plus aligned errors in any trailing partial buffer at persist time. Passes that contain pasted text are included. |
+| `accuracy` | float [0,1] | Correctness of the retained text (ADR-0046): `1 - errorCount / graded` if `graded > 0`, else `1`. `graded` is the sum of `gradeAligned(...).graded` over completed passes plus the trailing partial buffer at persist time. |
 | `wpm` | float | `charCount / 5 / (durationSec / 60)` if `durationSec > 0`, else `0`. Standard WPM: 5 characters per word. |
 | `loopCount` | int | Completed passes (§1.2) in this session record. |
 | `pasteRanges` | json | `{ start, length }[]` — paste spans in the aligned buffer for this record. |
@@ -127,7 +168,7 @@ While typing, the stats bar uses the **same formulas** on the current in-memory 
 |------------|---------|-------|
 | time | §1.3 | |
 | wpm | §2 `wpm` | Uses session `charCount` and current `durationSec`. |
-| accuracy | `1 - errors / typed.length` if `typed.length > 0`, else `1` | **Current pass only**; resets each auto-loop. Differs from persisted `accuracy` (§2). Denominator unchanged in forgiving mode; numerator uses §1.5 rules. |
+| accuracy | Any-key: `1`. Otherwise `1 - errors / graded` if `graded > 0`; `null` when `graded === 0`, displayed as `—`. | **Current pass only**; resets each auto-loop. `errors` and `graded` come from `gradeAligned(typed, target, alignMode)` (ADR-0046). Pasted content does not change this display rule. Persisted `accuracy` (§2) uses the session totals and stores `1` when its `graded` is 0. |
 | progress | `alignedProgress(typed, target)` | In-progress attempt only; not a stored field. |
 | errors | `countAlignedErrors(typed, target)` | Current pass only. Uses forgiving rules when forgiving mode is on (§1.5). Always `0` in Any-key mode (§1.6). |
 | loops | `loopCount` | Completed passes only; not `loopCount + 1`. |
@@ -177,7 +218,7 @@ Materialized on the `courses` table. Updated atomically (increment) when a new `
 | `sessionCount` | `sessionCount` | `count(*)` of session rows |
 | `lastPracticedAt` | `lastPracticedAt` | `max(endedAt)`; `null` if no sessions |
 | `avgWpm` | *(derived)* | `totalWpmCharSum / (totalCharCount - unscoredCharCount)` if `totalCharCount - unscoredCharCount > 0`, else `null` |
-| `avgAccuracy` | *(derived)* | `totalAccCharSum / (totalCharCount - unscoredCharCount)` if `totalCharCount - unscoredCharCount > 0`, else `null` |
+| `avgAccuracy` | *(derived)* | `totalAccCharSum / (totalCharCount - unscoredCharCount)` if `totalCharCount - unscoredCharCount > 0`, else `null`. This is the `charCount`-weighted mean of session accuracy. Sessions saved before the ADR-0046 frontend deployment use `1 - errorCount / charCount`; sessions saved after it use retained-text accuracy. Both accumulate in the same course totals, and historical rows are not recomputed. |
 
 **Internal storage only** (not in `CourseStatsDTO`; incremented per saved session):
 
@@ -249,10 +290,15 @@ Collection list card appends rollup to course count: `{courseCount} courses · {
 | Condition | Effect |
 |-----------|--------|
 | `target.length === 0` | No completed passes; `progress = 0`. |
-| `charCount === 0` at persist | `accuracy = 1`, `wpm = 0`. |
+| `charCount === 0` at persist | `wpm = 0`. `accuracy` is `1` when `graded === 0`, otherwise `1 - errorCount / graded`. A session that contains only pasted text can have `charCount === 0` and still be graded. |
+| `graded === 0` at persist | Session `accuracy = 1`. |
+| Live accuracy with `graded === 0` | Displays `—` in strict and forgiving mode. Any-key displays 100%. |
+| Input past the end of the passage | `clampTyped` drops the overflow before it enters the aligned buffer (ADR-0046). |
+| Paste commit (§1.7) | Does not increase `charCount`. The pass still counts toward `loopCount` and accuracy. |
+| Text dropped into the typing input | Blocked; the input is unchanged. |
 | `durationSec === 0` at persist | `wpm = 0`. |
 | Multiple session rows per course | Cumulative sums/counts include all rows. |
 | Course deleted | Session rows removed (cascade); cumulative destroyed with course. |
-| Forgiving mode on (§1.5) | `countAlignedErrors` / live errors use forgiving rules; `charCount`, `wpm`, `sync`, and `progress` formulas unchanged. |
+| Forgiving mode on (§1.5) | `countAlignedErrors` / live errors use forgiving rules; accuracy uses graded positions, excluding ignorable target positions as described in §1.5. `charCount`, `wpm`, `sync`, and `progress` formulas unchanged. |
 | Any-key session saved (§1.6) | Row stores `usedAnyKey = true` and its own `wpm` / `accuracy`. Course time, loops, session count, and `totalCharCount` include it; `unscoredCharCount` increases by its `charCount`; course average WPM and accuracy exclude it. |
 | `totalCharCount - unscoredCharCount === 0` | `avgWpm` and `avgAccuracy` are `null`, including when every saved session is Any-key. |

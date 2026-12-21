@@ -160,7 +160,7 @@
 ---
 
 ## ADR-0006 — Session charCount is monotonic keystroke count (backspace does not reduce)
-- Status: Accepted (2026-06-19)
+- Status: Accepted (2026-06-19); partially superseded by ADR-0046 (2026-12-21)
 - Commit/PR anchor: d51f4cc
 - Plain summary (owner reads this): When you save a typing session, charCount
   counts every key you pressed that added a character — even if you backspaced
@@ -1022,7 +1022,7 @@
 ---
 
 ## ADR-0020 — Typing page: forgiving mode (relaxed alignment grading)
-- Status: Accepted (2026-07-06)
+- Status: Accepted (2026-07-06); partially superseded by ADR-0046 (2026-12-21)
 - Commit/PR anchor: 53d31c3 (`3ad0bbf` tooltip copy)
 - Plain summary: Optional typing-page toggle relaxes accuracy grading — spaces,
   punctuation, and Latin letter case do not count as errors — while sync,
@@ -2350,4 +2350,97 @@
   - A toggle attempted during IME composition has no effect until the user
     clicks again after composition ends.
 - Supersedes / superseded-by: none (extends ADR-0020; ADR-0006 charCount unchanged)
+
+---
+
+## ADR-0046 — Stats: retained-text accuracy, pasted input excluded from WPM, overflow clamped
+- Status: Accepted (2026-12-21)
+- Commit/PR anchor: 2619a38
+- Plain summary: Saved accuracy now measures only what is left in each pass
+  (correct graded positions / graded positions), so deleted keystrokes no longer
+  inflate it, and Forgiving mode no longer counts spaces and punctuation as free
+  correct answers. Pasted text is allowed. Pasted characters do not count toward
+  WPM, while loops and accuracy still include pasted content and are calculated
+  as usual. Input past the end of the passage is dropped. History is not
+  recomputed.
+- Context: ADR-0006 accepted `accuracy = 1 - errorCount / charCount`, where the
+  numerator counts only errors left at pass completion but the denominator
+  includes deleted keystrokes, so correcting typos pushed accuracy toward 100%.
+  ADR-0020 kept that denominator in Forgiving mode, where ignorable positions
+  are always correct. The kickoff required pasted characters to be excluded from
+  both WPM and accuracy; only `pasteRanges` was ever recorded. `clampTyped` never capped overflow,
+  contrary to ADR-0006 §1. A pasted 171-character text on a 161-character
+  passage completed a loop instantly and showed 2052 WPM.
+- Decision:
+  1. **clampTyped** — returns the longest prefix that does not run past the
+     target (same newline auto-skip as ADR-0007); overflow is dropped, not
+     carried into the next pass.
+  2. **gradeAligned** — returns `{ errors, graded }`. strict: every consumed
+     position is graded; skipped newlines are not. forgiving: occupied target
+     positions that are not whitespace or punctuation, including symbols such as
+     `$`, `+`, `=`, and emoji, are graded using `forgivingCharsMatch`; Enter on
+     a non-newline target is graded as an error; other ignorable targets are not
+     graded; Enter on a newline target is not graded. anyKey: every consumed
+     position is graded and errors are always 0.
+     `countAlignedErrors` = `gradeAligned().errors` (unchanged results).
+  3. **Session accuracy** — `1 - errorCount / graded` over completed passes plus
+     the trailing partial at save; `1` when `graded` is 0. Passes that contain
+     pasted text are included. `charCount` remains the WPM numerator.
+  4. **Paste** — a commit is a paste when the native input event's `inputType`
+     starts with `insertFromPaste` or equals `insertFromDrop`. An IME
+     composition commit is never a paste. A paste commit adds nothing to
+     `charCount`. Completed passes that contain pasted text still count in
+     `loopCount`, and their errors and graded positions are included in
+     accuracy. Unfinished input at save is graded as usual.
+     `pasteMetaRef` only supplies positions for `pasteRanges`. Every
+     `commitDraft` clears it, including early-return branches, and
+     `beginFreshSession()` clears it. `pasteRanges` is recorded only for paste
+     commits: with `pasteMetaRef`, the existing position logic applies; without
+     it, the range comes from the common prefix and common suffix of the
+     previous input and the clamped new input, and is recorded only when its
+     length is greater than 0. A paste while the input is not accepting text is
+     ignored. Text drag-and-drop into the typing box is blocked.
+  5. **Live accuracy** — current pass only (ADR-0006 kept). anyKey always 100%;
+     otherwise a pass with no graded positions shows "—", and every other pass
+     shows `1 - errors / graded`.
+  6. **Persistence** — no schema or API change. Course average accuracy stays
+     the `charCount`-weighted mean of session accuracy; sessions saved after this
+     change use the new per-session formula and accumulate onto existing course
+     totals. History is not recomputed.
+- Rejected alternatives:
+  - Keystroke accuracy (every wrong keystroke counts even if corrected) — owner
+    chose retained-text accuracy.
+  - Recompute history — no keystroke log; retained length and Forgiving rows
+    cannot be recovered.
+  - New `gradedCharCount` column — not needed for averages; rows are told apart
+    by save time instead.
+  - New accumulators that start averages fresh — owner chose to accumulate onto
+    existing totals.
+  - Block paste — the kickoff says allow paste.
+  - Exclude a pass that contains pasted text from loops and accuracy (the kickoff
+    also excluded pasted characters from accuracy) — implemented during review,
+    then rejected by the owner: loops and accuracy stay normal; only WPM excludes
+    paste.
+  - Carry overflow into the next pass — needs splitting one input across two
+    passes for little benefit.
+- Consequences:
+  - Course average accuracy will drift down as new sessions arrive; this is a
+    definition change, not a skill decline.
+  - A single row cannot tell which accuracy formula produced it; rows saved
+    after this deploy use the new one.
+  - A session with `graded = 0` but `charCount > 0` stores accuracy 1 and is
+    weighted by `charCount` (rare), for example when forgiving mode input
+    occupies only whitespace or punctuation target positions.
+  - A session made only of pasted text can have `charCount = 0` while its
+    content is still counted in loops and accuracy. Because course averages
+    weight sessions by `charCount`, that session adds no weight to those
+    averages.
+  - Pasting a whole passage completes a loop and is graded like typed input; the
+    loop counts toward totalCompletedPasses.
+  - In a session that mixes pasted and hand-typed input, pasted content can
+    change that session's accuracy, which enters course averages weighted by the
+    hand-typed charCount.
+- Supersedes / superseded-by: partially supersedes ADR-0006 (accuracy
+  denominator; charCount excludes paste) and ADR-0020 (Forgiving accuracy
+  denominator).
 
