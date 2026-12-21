@@ -110,12 +110,12 @@ async function main() {
   assert(await page.getByTestId('pause-session').isDisabled(), 'pause disabled during timer end');
   await page.getByRole('dialog', { name: "Time's up" }).getByRole('button', { name: "Don't save" }).click();
 
-  // P9: T3-A then Start over restores timer strip
+  // P9: timer button returns after timer block ends, and Start over keeps it visible
   await page.waitForTimeout(200);
-  assert((await page.getByTestId('session-timer-set').count()) === 0, 'strip hidden after T3-A');
+  assert(await page.getByTestId('session-timer-set').isVisible(), 'timer button returns after timer block ends');
   await page.getByRole('button', { name: 'Start over' }).click();
   await page.waitForTimeout(200);
-  assert(await page.getByTestId('session-timer-set').isVisible(), 'Start over restores timer strip after T3-A');
+  assert(await page.getByTestId('session-timer-set').isVisible(), 'Start over keeps timer strip visible after timer block ends');
 
   await browser.close();
   console.log('==== Phase 7 pause probe PASS ====');

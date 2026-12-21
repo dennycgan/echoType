@@ -63,7 +63,7 @@ async function main() {
   const remaining1 = await page.evaluate(() => window.__phase6Timer?.getRemainingSec() ?? null);
   assert(remaining1 != null && remaining1 <= 600 && remaining1 > 0, 'countdown running');
 
-  // T4/T5: expire → modal → Don't save → T3-A
+  // T4/T5: expire → modal → Don't save → timer button returns idle
   await page.evaluate(() => window.__phase6Timer?.expireNow());
   await page.waitForSelector('text=Time\'s up');
   const timerDialog = page.getByRole('dialog', { name: "Time's up" });
@@ -72,13 +72,13 @@ async function main() {
 
   await timerDialog.getByRole('button', { name: "Don't save" }).click();
   await page.waitForTimeout(200);
-  assert((await page.getByTestId('session-timer-set').count()) === 0, 'timer strip hidden after T3-A');
+  assert(await page.getByTestId('session-timer-set').isVisible(), 'timer button returns after timer block ends');
   assert(!(await page.locator('[data-testid="typing-input"]').isDisabled()), 'input enabled after dismiss');
 
-  // T5b: Start over restores timer button after T3-A
+  // T5b: Start over keeps timer button visible after timer block ends
   await page.getByRole('button', { name: 'Start over' }).click();
   await page.waitForTimeout(200);
-  assert(await page.getByTestId('session-timer-set').isVisible(), 'Start over restores timer button');
+  assert(await page.getByTestId('session-timer-set').isVisible(), 'timer button visible after Start over');
 
   // T6: new timed block → expire → Save
   await page.reload({ waitUntil: 'networkidle' });

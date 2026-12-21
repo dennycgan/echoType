@@ -328,7 +328,6 @@ function TypingSession({
   const [presetMinutes, setPresetMinutes] = useState(30);
   const [customMinutesInput, setCustomMinutesInput] = useState('');
   const [durationError, setDurationError] = useState<string | null>(null);
-  const [timerVisitDone, setTimerVisitDone] = useState(false);
   const [countdownStarted, setCountdownStarted] = useState(false);
   const [remainingSec, setRemainingSec] = useState<number | null>(null);
   const [timerEndOpen, setTimerEndOpen] = useState(false);
@@ -580,7 +579,6 @@ function TypingSession({
   }
 
   function resetTimerState() {
-    setTimerVisitDone(false);
     setTimerConfigOpen(false);
     setArmedMinutes(null);
     setPresetMinutes(30);
@@ -596,7 +594,6 @@ function TypingSession({
   function completeTimerBlock() {
     setTimerEndOpen(false);
     setTimerEndSaveError(null);
-    setTimerVisitDone(true);
     setTimerConfigOpen(false);
     setArmedMinutes(null);
     setCountdownStarted(false);
@@ -606,7 +603,7 @@ function TypingSession({
   }
 
   useEffect(() => {
-    if (!countdownStarted || timerEndOpen || timerVisitDone) return;
+    if (!countdownStarted || timerEndOpen) return;
     const tick = () => {
       if (pausedRef.current) return;
       const startAt = countdownStartedAtRef.current;
@@ -624,7 +621,7 @@ function TypingSession({
     tick();
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [countdownStarted, timerEndOpen, timerVisitDone]);
+  }, [countdownStarted, timerEndOpen]);
 
   function buildSessionPayload(): CreateSessionInput {
     if (!startedAt) {
@@ -1235,30 +1232,28 @@ function TypingSession({
       )}
 
       <div className="flex shrink-0 flex-col gap-2">
-        {!timerVisitDone && (
-          <div className="flex shrink-0 justify-end">
-            <SessionTimerStrip
-              phase={timerStripPhase}
-              idleHidden={sessionTimerHidden}
-              presetMinutes={presetMinutes}
-              customMinutesInput={customMinutesInput}
-              durationError={durationError}
-              armedMinutes={armedMinutes}
-              remainingSec={remainingSec}
-              paused={paused}
-              onOpenConfig={handleTimerOpenConfig}
-              onHideIdle={handleTimerHideIdle}
-              onShowIdle={handleTimerShowIdle}
-              onCancelConfig={handleTimerCancelConfig}
-              onConfirm={handleTimerConfirm}
-              onPresetChange={handlePresetChange}
-              onCustomChange={(value) => {
-                setCustomMinutesInput(value);
-                setDurationError(null);
-              }}
-            />
-          </div>
-        )}
+        <div className="flex shrink-0 justify-end">
+          <SessionTimerStrip
+            phase={timerStripPhase}
+            idleHidden={sessionTimerHidden}
+            presetMinutes={presetMinutes}
+            customMinutesInput={customMinutesInput}
+            durationError={durationError}
+            armedMinutes={armedMinutes}
+            remainingSec={remainingSec}
+            paused={paused}
+            onOpenConfig={handleTimerOpenConfig}
+            onHideIdle={handleTimerHideIdle}
+            onShowIdle={handleTimerShowIdle}
+            onCancelConfig={handleTimerCancelConfig}
+            onConfirm={handleTimerConfirm}
+            onPresetChange={handlePresetChange}
+            onCustomChange={(value) => {
+              setCustomMinutesInput(value);
+              setDurationError(null);
+            }}
+          />
+        </div>
 
         {snapshotNotice(snapshot.status, editorOpen) === 'saving' && (
           <p

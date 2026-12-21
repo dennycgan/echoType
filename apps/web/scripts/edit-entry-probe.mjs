@@ -1219,6 +1219,198 @@ async function e22(browser) {
   }
 }
 
+async function setTimerViaUi(page, minutes) {
+  await page.getByTestId('session-timer-set').click();
+  await page.getByRole('button', { name: `${minutes} min`, exact: true }).click();
+  await page.getByTestId('session-timer-confirm').click();
+  await page.getByText('Start typing to begin').waitFor();
+}
+
+async function expireTimerViaClock(page, minutes) {
+  await page.clock.fastForward(minutes * 60 * 1000 + 1500);
+  await page.getByRole('dialog', { name: "Time's up" }).waitFor();
+}
+
+async function dismissTimerEnd(page, choice) {
+  const dialog = page.getByRole('dialog', { name: "Time's up" });
+  await dialog.getByRole('button', { name: choice, exact: true }).click();
+  await dialog.waitFor({ state: 'hidden' });
+}
+
+async function assertTimerButtonReturned(page, label) {
+  await page.getByTestId('session-timer-set').waitFor({ state: 'visible' });
+  assert(await page.getByTestId('session-timer-set').isVisible(), `${label}: session-timer-set visible`);
+  assert(await page.getByRole('button', { name: 'Set session timer', exact: true }).isVisible(), `${label}: idle Set session timer button`);
+}
+
+async function e23(browser) {
+  const { context, page, state } = await createPage(browser);
+  try {
+    await openTyping(page, courseId, true);
+    await setTimerViaUi(page, 10);
+    await typeText(page, 'The');
+    await expireTimerViaClock(page, 10);
+    await dismissTimerEnd(page, 'Save session');
+    await assertTimerButtonReturned(page, 'E23');
+    assert(state.sessionPosts.length === 1, `E23: Save session posted once, got ${state.sessionPosts.length}`);
+
+    await setTimerViaUi(page, 10);
+    await typeText(page, 'T');
+    const remaining = await readRemaining(page);
+    const strip = await page.getByTestId('session-timer-strip').innerText();
+    assert(remaining === 600 || remaining === 599, `E23: second countdown starts from 10:00, remaining=${remaining}`);
+    assert(/10:00 left|9:59 left/.test(strip), `E23: displayed countdown starts from 10:00, strip=${JSON.stringify(strip)}`);
+    assertNoExternal(state, 'E23');
+    console.log(`E23 PASS (second countdown remaining=${remaining})`);
+  } finally {
+    await context.close();
+  }
+}
+
+async function e24(browser) {
+  const { context, page, state } = await createPage(browser);
+  try {
+    await openTyping(page, courseId, true);
+    await setTimerViaUi(page, 10);
+    await typeText(page, 'The');
+    await expireTimerViaClock(page, 10);
+    const postsBefore = state.sessionPosts.length;
+    await dismissTimerEnd(page, "Don't save");
+    await assertTimerButtonReturned(page, 'E24');
+    assert(
+      state.sessionPosts.length === postsBefore,
+      `E24: Don't save added no POST /sessions (${postsBefore} -> ${state.sessionPosts.length})`,
+    );
+    assert(state.sessionPosts.length === 0, `E24: no POST /sessions, got ${state.sessionPosts.length}`);
+    assertNoExternal(state, 'E24');
+    console.log('E24 PASS');
+  } finally {
+    await context.close();
+  }
+}
+
+async function e25(browser) {
+  const { context, page, state } = await createPage(browser);
+  try {
+    await openTyping(page, courseId, true);
+    await page.getByTestId('session-timer-hide').click();
+    await page.getByTestId('session-timer-show').waitFor();
+    assert(
+      (await page.evaluate(() => localStorage.getItem('echotype-session-timer-hidden'))) === '1',
+      'E25: Hide stores the hidden preference',
+    );
+    await page.getByTestId('session-timer-show').click();
+    await setTimerViaUi(page, 10);
+    await typeText(page, 'The');
+    await expireTimerViaClock(page, 10);
+    await dismissTimerEnd(page, "Don't save");
+    await assertTimerButtonReturned(page, 'E25');
+    assert((await page.getByTestId('session-timer-show').count()) === 0, 'E25: collapsed control is not shown');
+    const hidden = await page.evaluate(() => localStorage.getItem('echotype-session-timer-hidden'));
+    assert(hidden === null || hidden !== '1', `E25: hidden preference cleared, got ${JSON.stringify(hidden)}`);
+    assertNoExternal(state, 'E25');
+    console.log(`E25 PASS (hidden preference=${JSON.stringify(hidden)})`);
+  } finally {
+    await context.close();
+  }
+}
+
+async function selectedPreset(page) {
+  return page.evaluate(() => {
+    const buttons = [...document.querySelectorAll('[data-testid="session-timer-strip"] button')];
+    const selected = buttons.find((b) => b.className.includes('bg-slate-900') && /min|h/.test(b.textContent ?? ''));
+    return selected?.textContent?.trim() ?? null;
+  });
+}
+
+async function e26(browser) {
+  const { context, page, state } = await createPage(browser);
+  try {
+    await openTyping(page, courseId, true);
+    await setTimerViaUi(page, 45);
+    await typeText(page, 'The');
+    await expireTimerViaClock(page, 45);
+    await dismissTimerEnd(page, "Don't save");
+    await assertTimerButtonReturned(page, 'E26');
+    await page.getByTestId('session-timer-set').click();
+    await page.getByTestId('session-timer-confirm').waitFor();
+    const selected = await selectedPreset(page);
+    assert(selected === '45 min', `E26: previous duration 45 min stays selected, got ${JSON.stringify(selected)}`);
+    assertNoExternal(state, 'E26');
+    console.log(`E26 PASS (selected=${selected})`);
+  } finally {
+    await context.close();
+  }
+}
+
+async function e27(browser) {
+  const { context, page, state } = await createPage(browser);
+  try {
+    await openTyping(page, courseId, true);
+    await setTimerViaUi(page, 45);
+    await typeText(page, 'The');
+    await expireTimerViaClock(page, 45);
+    await dismissTimerEnd(page, "Don't save");
+    await assertTimerButtonReturned(page, 'E27');
+    await page.getByRole('button', { name: 'Start over', exact: true }).click();
+    await assertTimerButtonReturned(page, 'E27 after Start over');
+    await page.getByTestId('session-timer-set').click();
+    await page.getByTestId('session-timer-confirm').waitFor();
+    const selected = await selectedPreset(page);
+    assert(selected === '30 min', `E27: Start over resets default to 30 min, got ${JSON.stringify(selected)}`);
+    assertNoExternal(state, 'E27');
+    console.log(`E27 PASS (selected=${selected})`);
+  } finally {
+    await context.close();
+  }
+}
+
+async function e28(browser) {
+  const { context, page, state } = await createPage(browser, { authed: false });
+  try {
+    const guest = makeCourse({ id: 'guest-edit-course', title: 'Guest editable' });
+    await page.goto(`${WEB}/courses/short`, { waitUntil: 'networkidle' });
+    await addGuestCourse(page, guest);
+    await openTyping(page, guest.id, true);
+    assert(await page.getByTestId('auth-login').isVisible(), 'E28: guest header');
+    await setTimerViaUi(page, 10);
+    await typeText(page, 'The');
+    await expireTimerViaClock(page, 10);
+    await dismissTimerEnd(page, "Don't save");
+    await assertTimerButtonReturned(page, 'E28');
+    assert(state.sessionPosts.length === 0, 'E28: guest sends no session POST');
+    assertNoExternal(state, 'E28');
+    console.log('E28 PASS');
+  } finally {
+    await context.close();
+  }
+}
+
+async function e30(browser) {
+  const { context, page, state } = await createPage(browser);
+  try {
+    await openTyping(page, courseId, true);
+    await setTimerViaUi(page, 10);
+    await typeText(page, 'The');
+    await expireTimerViaClock(page, 10);
+    await dismissTimerEnd(page, "Don't save");
+    await assertTimerButtonReturned(page, 'E30');
+
+    await editButton(page).click();
+    await editorTitle(page).waitFor();
+    await closeEditor(page);
+    const pauseHint = await page.getByTestId('pause-hint').isVisible().catch(() => false);
+    assert(!pauseHint, 'E30: no "Paused — type to resume" after closing Edit');
+    assert(!(await readPaused(page)), 'E30: countdown is not paused');
+    await assertTimerButtonReturned(page, 'E30 after Edit');
+    assert((await page.getByTestId('session-timer-strip').count()) === 0, 'E30: timer stays in the unset state');
+    assertNoExternal(state, 'E30');
+    console.log('E30 PASS');
+  } finally {
+    await context.close();
+  }
+}
+
 const scenarios = {
   E1: e1,
   E2: e2,
@@ -1242,6 +1434,13 @@ const scenarios = {
   E20: e20,
   E21: e21,
   E22: e22,
+  E23: e23,
+  E24: e24,
+  E25: e25,
+  E26: e26,
+  E27: e27,
+  E28: e28,
+  E30: e30,
 };
 
 async function main() {
