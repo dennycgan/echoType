@@ -4,6 +4,7 @@ type TypingLeaveDialogProps = {
   saving: boolean;
   saveError: string | null;
   loginToSave?: boolean;
+  reason?: 'progress' | 'snapshot';
   onStay: () => void;
   onLeave: () => void;
   onSaveAndLeave: () => void;
@@ -13,6 +14,7 @@ export function TypingLeaveDialog({
   saving,
   saveError,
   loginToSave = false,
+  reason = 'progress',
   onStay,
   onLeave,
   onSaveAndLeave,
@@ -37,7 +39,9 @@ export function TypingLeaveDialog({
           Leave typing page?
         </h2>
         <p className="mt-2 text-sm text-slate-600 dark:text-serika-text">
-          You have unsaved typing progress. Course statistics update only when you save a session.
+          {reason === 'snapshot'
+            ? "Your session from before editing hasn't been saved. Course statistics update only when you save a session."
+            : 'You have unsaved typing progress. Course statistics update only when you save a session.'}
         </p>
         {saveError && <p className="mt-2 text-sm text-red-600 dark:text-red-400">{saveError}</p>}
         <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-end">

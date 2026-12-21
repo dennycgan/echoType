@@ -134,6 +134,20 @@ export function selectLeaveSavePayload<T>(input: {
 
 export type SessionSnapshotPayload = CreateSessionInput;
 
+export type LeaveDialogReason = 'progress' | 'snapshot';
+
+/**
+ * Which leave-dialog copy to show.
+ * A failed pre-edit snapshot with no current typing progress uses the snapshot copy.
+ */
+export function leaveDialogReason(input: {
+  hasUnsavedProgress: boolean;
+  snapshotStatus: SnapshotStatus;
+}): LeaveDialogReason {
+  if (input.snapshotStatus === 'failed' && !input.hasUnsavedProgress) return 'snapshot';
+  return 'progress';
+}
+
 /** Notice shown above the passage for a snapshot. */
 export function snapshotNotice(
   status: SnapshotStatus,

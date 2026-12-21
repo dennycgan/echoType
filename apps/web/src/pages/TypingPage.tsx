@@ -26,6 +26,7 @@ import {
   GUEST_EDIT_DISCARD_CONFIRM,
   isEditCourseButtonDisabled,
   isTypingInputAccepted,
+  leaveDialogReason,
   selectLeaveSavePayload,
   shouldBlockNavigation,
   shouldShowEditCourseButton,
@@ -1143,6 +1144,10 @@ function TypingSession({
           saving={submitMutation.isPending || snapshotMutation.isPending || snapshot.status === 'saving'}
           saveError={leaveSaveError}
           loginToSave={isGuest}
+          reason={leaveDialogReason({
+            hasUnsavedProgress,
+            snapshotStatus: snapshot.status,
+          })}
           onStay={() => blocker.reset()}
           onLeave={() => blocker.proceed()}
           onSaveAndLeave={() => void handleSaveAndLeave()}

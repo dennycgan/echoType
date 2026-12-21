@@ -1386,6 +1386,61 @@ async function e28(browser) {
   }
 }
 
+async function leaveDialogText(page) {
+  const dialog = page.getByRole('dialog', { name: 'Leave typing page?' });
+  await dialog.waitFor();
+  return (await dialog.innerText()).replace(/\s+/g, ' ');
+}
+
+async function e29(browser) {
+  {
+    const { context, page, state } = await createPage(browser);
+    try {
+      await openTyping(page);
+      await typeText(page, 'The');
+      await page.getByRole('link', { name: '← Back' }).click();
+      const text = await leaveDialogText(page);
+      assert(
+        text.includes('You have unsaved typing progress.'),
+        `E29a: original progress copy, got ${JSON.stringify(text)}`,
+      );
+      assert(
+        !text.includes("Your session from before editing hasn't been saved."),
+        'E29a: snapshot copy is not shown for current progress',
+      );
+      await page.getByRole('button', { name: 'Stay' }).click();
+      assertNoExternal(state, 'E29a');
+      console.log('E29a PASS');
+    } finally {
+      await context.close();
+    }
+  }
+  {
+    const { context, page, state } = await failedSnapshot(browser);
+    try {
+      await closeEditor(page);
+      await page.getByTestId('edit-snapshot-failed').waitFor();
+      await page.getByRole('link', { name: '← Back' }).click();
+      const text = await leaveDialogText(page);
+      assert(
+        text.includes("Your session from before editing hasn't been saved."),
+        `E29b: snapshot copy, got ${JSON.stringify(text)}`,
+      );
+      assert(
+        text.includes("Your session from before editing hasn't been saved. Course statistics update only when you save a session."),
+        `E29b: full snapshot copy, got ${JSON.stringify(text)}`,
+      );
+      assert(!text.includes('You have unsaved typing progress.'), 'E29b: original progress copy is not shown');
+      await page.getByRole('button', { name: 'Stay' }).click();
+      assertNoExternal(state, 'E29b');
+      console.log('E29b PASS');
+    } finally {
+      await context.close();
+    }
+  }
+  console.log('E29 PASS');
+}
+
 async function e30(browser) {
   const { context, page, state } = await createPage(browser);
   try {
@@ -1440,6 +1495,7 @@ const scenarios = {
   E26: e26,
   E27: e27,
   E28: e28,
+  E29: e29,
   E30: e30,
 };
 

@@ -5,6 +5,7 @@ import {
   emptySnapshot,
   isEditCourseButtonDisabled,
   isTypingInputAccepted,
+  leaveDialogReason,
   selectLeaveSavePayload,
   shouldBlockNavigation,
   shouldBlockNavigationForSnapshot,
@@ -188,6 +189,20 @@ describe('U5 derived behavior', () => {
       { id: 'current' },
     );
   });
+});
+
+describe('leave dialog reason', () => {
+  const statuses = ['empty', 'saving', 'failed'] as const;
+
+  for (const snapshotStatus of statuses) {
+    for (const hasUnsavedProgress of [false, true]) {
+      const expected =
+        snapshotStatus === 'failed' && !hasUnsavedProgress ? 'snapshot' : 'progress';
+      it(`snapshot ${snapshotStatus}, unsaved progress ${hasUnsavedProgress} -> ${expected}`, () => {
+        assert.equal(leaveDialogReason({ hasUnsavedProgress, snapshotStatus }), expected);
+      });
+    }
+  }
 });
 
 describe('U8 input rejection and pause resume', () => {
