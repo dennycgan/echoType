@@ -16,6 +16,30 @@ import { PageError } from '../components/page-status/PageError';
 import { PageLoading } from '../components/page-status/PageLoading';
 import { useAuth } from '../auth/AuthProvider';
 import { useCourseById } from '../guest/useCourseCatalog';
+import { isGuestReadOnlyCourse } from '../guest/guestCoursesStore';
+import { CourseEditorModal } from '../components/editor/CourseEditorModal';
+import { mergeCourseStatsIntoCache } from '../lib/courseCache';
+import { typingTextLinkClass } from '../lib/typingButtonStyles';
+import {
+  decideEditClick,
+  emptySnapshot,
+  GUEST_EDIT_DISCARD_CONFIRM,
+  isEditCourseButtonDisabled,
+  isTypingInputAccepted,
+  selectLeaveSavePayload,
+  shouldBlockNavigation,
+  shouldShowEditCourseButton,
+  snapshotExists,
+  snapshotNotice,
+  transitionSnapshot,
+  type SessionSnapshotPayload,
+  type SnapshotState,
+} from '../lib/typingEditEntry';
+import {
+  countdownAfterEditClick,
+  resumeCountdown,
+  type CountdownState,
+} from '../lib/typingCountdown';
 import { InfoTooltip } from '../components/InfoTooltip';
 import { CourseDescriptionPanel } from '../components/CourseDescriptionPanel';
 import { AnnotatedText } from '../components/AnnotatedText';
@@ -224,6 +248,7 @@ export function TypingPage() {
   return (
     <TypingSession
       key={course.id}
+      course={course}
       courseId={course.id}
       courseMode={course.mode}
       categoryId={course.categoryId}
@@ -242,6 +267,7 @@ function typingBackPath(mode: CourseMode, categoryId: string | null): string {
 }
 
 function TypingSession({
+  course,
   courseId,
   courseMode,
   categoryId,
@@ -251,6 +277,7 @@ function TypingSession({
   annotations,
   isGuest,
 }: {
+  course: CourseDTO;
   courseId: string;
   courseMode: CourseMode;
   categoryId: string | null;
@@ -332,12 +359,36 @@ function TypingSession({
   const countdownTotalSecRef = useRef<number | null>(null);
   const remainingSecRef = useRef<number | null>(null);
 
+  const [editorOpen, setEditorOpen] = useState(false);
+  /** True while the course editor is open; read synchronously by input handlers. */
+  const editorOpenRef = useRef(false);
+  const [snapshot, setSnapshot] = useState<SnapshotState<SessionSnapshotPayload>>(() =>
+    emptySnapshot<SessionSnapshotPayload>(),
+  );
+  /** Mirrors `snapshot` so duplicate retry clicks are rejected before re-render. */
+  const snapshotRef = useRef<SnapshotState<SessionSnapshotPayload>>(snapshot);
+  /** Mirrors `startedAt` for the editor-close fallback check. */
+  const startedAtRef = useRef<Date | null>(null);
+
+  const guestReadOnly = useMemo(
+    () => (isGuest ? isGuestReadOnlyCourse(courseId) : false),
+    [isGuest, courseId],
+  );
+  const showEditCourseButton = shouldShowEditCourseButton({
+    isGuest,
+    isGuestReadOnly: guestReadOnly,
+  });
   const hasUnsavedProgress = startedAt !== null;
-  const shouldBlockNavigation = !isGuest && (hasUnsavedProgress || timerEndOpen);
+  const navigationBlocked = shouldBlockNavigation({
+    isGuest,
+    hasUnsavedProgress,
+    timerEndOpen,
+    snapshotStatus: snapshot.status,
+  });
 
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
-      shouldBlockNavigation && currentLocation.pathname !== nextLocation.pathname,
+      navigationBlocked && currentLocation.pathname !== nextLocation.pathname,
   );
 
   const showLeaveDialog = blocker.state === 'blocked' && !timerEndOpen;
@@ -345,6 +396,17 @@ function TypingSession({
   useEffect(() => {
     remainingSecRef.current = remainingSec;
   }, [remainingSec]);
+
+  useEffect(() => {
+    startedAtRef.current = startedAt;
+  }, [startedAt]);
+
+  function updateSnapshot(
+    next: SnapshotState<SessionSnapshotPayload>,
+  ) {
+    snapshotRef.current = next;
+    setSnapshot(next);
+  }
 
   useEffect(() => {
     armedMinutesRef.current = armedMinutes;
@@ -455,11 +517,17 @@ function TypingSession({
 
   function resumeFromPause() {
     if (!pausedRef.current) return;
-    if (countdownStartedAtRef.current != null && remainingSecRef.current != null) {
-      const now = Date.now();
-      countdownStartedAtRef.current = now;
-      countdownTotalSecRef.current = remainingSecRef.current;
-    }
+    const next = resumeCountdown(
+      {
+        startedAt: countdownStartedAtRef.current,
+        totalSec: countdownTotalSecRef.current,
+        remainingSec: remainingSecRef.current,
+        paused: pausedRef.current,
+      },
+      Date.now(),
+    );
+    countdownStartedAtRef.current = next.startedAt;
+    countdownTotalSecRef.current = next.totalSec;
     clearPaused();
   }
 
@@ -477,6 +545,29 @@ function TypingSession({
     lastActivityAtRef.current = null;
     // Recalibrate a paused countdown before unpausing, so time spent paused is not subtracted.
     resumeFromPause();
+  }
+
+  function readCountdownState(): CountdownState {
+    return {
+      startedAt: countdownStartedAtRef.current,
+      totalSec: countdownTotalSecRef.current,
+      remainingSec: remainingSecRef.current,
+      paused: pausedRef.current,
+    };
+  }
+
+  function writeCountdownState(next: CountdownState) {
+    countdownStartedAtRef.current = next.startedAt;
+    countdownTotalSecRef.current = next.totalSec;
+    remainingSecRef.current = next.remainingSec;
+    pausedRef.current = next.paused;
+    setRemainingSec(next.remainingSec);
+    setPaused(next.paused);
+  }
+
+  /** Freeze a started countdown after Edit ends the current segment. */
+  function freezeCountdownForEdit() {
+    writeCountdownState(countdownAfterEditClick(readCountdownState(), Date.now()));
   }
 
   function startCountdown(minutes: number) {
@@ -588,6 +679,123 @@ function TypingSession({
     },
   });
 
+  const editCourseButtonDisabled = isEditCourseButtonDisabled({
+    timerEndOpen,
+    submitPending: submitMutation.isPending,
+  });
+
+  /** Background save of the segment captured when Edit was clicked. Does not reset input or focus. */
+  const snapshotMutation = useMutation({
+    mutationFn: (input: CreateSessionInput) => api.createSession(input),
+    retry: 0,
+    onSuccess: (data) => {
+      const s = data.session;
+      setLastSaved({
+        durationSec: s.durationSec,
+        wpm: s.wpm,
+        accuracy: s.accuracy,
+        errorCount: s.errorCount,
+        charCount: s.charCount,
+        loopCount: s.loopCount,
+        usedAnyKey: s.usedAnyKey === true,
+      });
+      mergeCourseStatsIntoCache(queryClient, courseId, data.courseStats);
+      void queryClient.invalidateQueries({ queryKey: ['courses', courseMode] });
+      void queryClient.invalidateQueries({ queryKey: ['stats', 'summary'] });
+      const result = transitionSnapshot(snapshotRef.current, 'success');
+      updateSnapshot(result.state);
+    },
+    onError: () => {
+      const result = transitionSnapshot(snapshotRef.current, 'failure');
+      updateSnapshot(result.state);
+    },
+  });
+
+  function submitSnapshot(payload: SessionSnapshotPayload) {
+    snapshotMutation.mutate(payload);
+  }
+
+  function inputAcceptedNow(): boolean {
+    return isTypingInputAccepted({
+      editorOpen: editorOpenRef.current,
+      snapshotPresent: snapshotExists(snapshotRef.current),
+    });
+  }
+
+  function openEditor() {
+    editorOpenRef.current = true;
+    setEditorOpen(true);
+  }
+
+  function finishCurrentSegmentForEdit() {
+    beginFreshSession();
+    freezeCountdownForEdit();
+  }
+
+  function handleEditCourse() {
+    if (
+      isEditCourseButtonDisabled({
+        timerEndOpen,
+        submitPending: submitMutation.isPending,
+      })
+    ) {
+      return;
+    }
+    const action = decideEditClick({
+      composing: composingRef.current,
+      isGuest,
+      hasProgress: startedAt !== null,
+    });
+    if (action === 'ignore') return;
+
+    if (action === 'confirm-discard-and-open') {
+      if (!window.confirm(GUEST_EDIT_DISCARD_CONFIRM)) return;
+      finishCurrentSegmentForEdit();
+      openEditor();
+      return;
+    }
+
+    if (action === 'save-snapshot-and-open') {
+      const payload = buildSessionPayload();
+      const started = transitionSnapshot(snapshotRef.current, 'start', payload);
+      if (!started.accepted) return;
+      updateSnapshot(started.state);
+      finishCurrentSegmentForEdit();
+      openEditor();
+      submitSnapshot(payload);
+      return;
+    }
+
+    finishCurrentSegmentForEdit();
+    openEditor();
+  }
+
+  function handleEditorFinished() {
+    editorOpenRef.current = false;
+    setEditorOpen(false);
+    if (startedAtRef.current !== null) {
+      beginFreshSession();
+      if (countdownStartedAtRef.current != null) {
+        freezeCountdownForEdit();
+      }
+    }
+    queueMicrotask(() => textareaRef.current?.focus());
+  }
+
+  function handleSnapshotRetry() {
+    const result = transitionSnapshot(snapshotRef.current, 'retry');
+    if (!result.accepted || result.state.payload === null) return;
+    updateSnapshot(result.state);
+    submitSnapshot(result.state.payload);
+  }
+
+  function handleSnapshotDiscard() {
+    const result = transitionSnapshot(snapshotRef.current, 'discard');
+    if (!result.accepted) return;
+    updateSnapshot(result.state);
+    queueMicrotask(() => textareaRef.current?.focus());
+  }
+
   /** Apply a mode and persist the Forgiving preference only after the change takes effect. */
   function applyAlignMode(next: AlignMode) {
     setAlignMode(next);
@@ -692,6 +900,7 @@ function TypingSession({
     pasteMetaRef.current = null;
 
     if (timerEndOpen || boundarySaveRef.current) return;
+    if (!inputAcceptedNow()) return;
 
     const armed = armedMinutesRef.current;
     if (armed != null && countdownStartedAtRef.current == null) {
@@ -743,6 +952,10 @@ function TypingSession({
 
   function handleChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const value = e.target.value;
+    if (!inputAcceptedNow()) {
+      setDraft(draft);
+      return;
+    }
     setDraft(value);
     touchActivity();
     // Hold off diff/stats/loop while an IME composition is active; commit on end.
@@ -758,6 +971,10 @@ function TypingSession({
 
   function handleCompositionEnd(e: React.CompositionEvent<HTMLTextAreaElement>) {
     composingRef.current = false;
+    if (!inputAcceptedNow()) {
+      setDraft(draft);
+      return;
+    }
     const value = e.currentTarget.value;
     setDraft(value);
     // IME commit is never treated as a paste.
@@ -766,6 +983,15 @@ function TypingSession({
 
   function handlePaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
     if (submitMutation.isPending || timerEndOpen || boundarySaveRef.current) {
+      e.preventDefault();
+      return;
+    }
+    if (
+      !isTypingInputAccepted({
+        editorOpen: editorOpenRef.current,
+        snapshotPresent: snapshotExists(snapshotRef.current),
+      })
+    ) {
       e.preventDefault();
       return;
     }
@@ -780,6 +1006,14 @@ function TypingSession({
   }
 
   function handleKeyDown(_e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (
+      !isTypingInputAccepted({
+        editorOpen: editorOpenRef.current,
+        snapshotPresent: snapshotExists(snapshotRef.current),
+      })
+    ) {
+      return;
+    }
     resumeFromPause();
     touchActivity();
   }
@@ -851,10 +1085,25 @@ function TypingSession({
   }
 
   async function handleSaveAndLeave() {
-    if (!startedAt || isGuest) return;
+    if (isGuest) return;
+    if (snapshotRef.current.status === 'saving') return;
     setLeaveSaveError(null);
+
+    const payload = selectLeaveSavePayload({
+      snapshot: snapshotRef.current,
+      currentPayload: startedAt ? buildSessionPayload() : null,
+    });
+    if (!payload) return;
+
     try {
-      await submitMutation.mutateAsync(buildSessionPayload());
+      if (snapshotRef.current.status === 'failed') {
+        const retry = transitionSnapshot(snapshotRef.current, 'retry');
+        if (!retry.accepted) return;
+        updateSnapshot(retry.state);
+        await snapshotMutation.mutateAsync(payload);
+      } else {
+        await submitMutation.mutateAsync(payload);
+      }
       if (blocker.state === 'blocked') {
         blocker.proceed();
       }
@@ -894,7 +1143,7 @@ function TypingSession({
     <div ref={layoutRootRef} className="flex flex-col gap-3">
       {showLeaveDialog && (
         <TypingLeaveDialog
-          saving={submitMutation.isPending}
+          saving={submitMutation.isPending || snapshotMutation.isPending || snapshot.status === 'saving'}
           saveError={leaveSaveError}
           loginToSave={isGuest}
           onStay={() => blocker.reset()}
@@ -953,18 +1202,30 @@ function TypingSession({
               type="button"
               disabled={timerEndOpen}
               onClick={handleExportTxt}
-              className={`underline underline-offset-2 ${
-                timerEndOpen
-                  ? 'cursor-not-allowed text-slate-300 dark:text-slate-600'
-                  : 'text-slate-500 hover:text-slate-800 dark:text-serika-sub dark:hover:text-serika-text'
-              }`}
+              className={typingTextLinkClass(timerEndOpen)}
               data-testid="txt-export-button"
             >
               Export .txt
             </button>
           </span>
         </div>
-        <h1 className="mt-1 text-xl font-semibold text-slate-900 dark:text-serika-sub">{title}</h1>
+        <div className="mt-1">
+          <h1 className="inline text-xl font-semibold text-slate-900 dark:text-serika-sub">{title}</h1>
+          {showEditCourseButton && (
+            <>
+              <span className="[word-spacing:8px]">{' '}</span>
+              <button
+                type="button"
+                data-testid="edit-course-button"
+                disabled={editCourseButtonDisabled}
+                onClick={handleEditCourse}
+                className={`inline-block align-baseline ${typingTextLinkClass(editCourseButtonDisabled)}`}
+              >
+                Edit this course
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {description?.trim() && (
@@ -996,6 +1257,43 @@ function TypingSession({
                 setDurationError(null);
               }}
             />
+          </div>
+        )}
+
+        {snapshotNotice(snapshot.status, editorOpen) === 'saving' && (
+          <p
+            className="text-sm text-slate-600 dark:text-serika-sub"
+            data-testid="edit-snapshot-saving"
+            role="status"
+          >
+            Saving your session…
+          </p>
+        )}
+        {snapshotNotice(snapshot.status, editorOpen) === 'failed' && (
+          <div
+            className="flex flex-wrap items-center gap-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300"
+            data-testid="edit-snapshot-failed"
+            role="alert"
+          >
+            <span>Couldn&apos;t save your session from before editing.</span>
+            <button
+              type="button"
+              data-testid="edit-snapshot-retry"
+              onClick={handleSnapshotRetry}
+              disabled={snapshot.status === 'saving'}
+              className="rounded border border-red-300 bg-white px-3 py-1 text-sm text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-800 dark:bg-serika-surface dark:text-red-300"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              data-testid="edit-snapshot-discard"
+              onClick={handleSnapshotDiscard}
+              disabled={snapshot.status === 'saving'}
+              className="rounded border border-red-300 bg-white px-3 py-1 text-sm text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-800 dark:bg-serika-surface dark:text-red-300"
+            >
+              Discard
+            </button>
           </div>
         )}
 
@@ -1127,7 +1425,13 @@ function TypingSession({
           rows={2}
           value={draft}
           disabled={timerEndOpen}
-          readOnly={submitMutation.isPending}
+          readOnly={
+            submitMutation.isPending ||
+            !isTypingInputAccepted({
+              editorOpen,
+              snapshotPresent: snapshotExists(snapshot),
+            })
+          }
           onChange={handleChange}
           onCompositionStart={handleCompositionStart}
           onCompositionEnd={handleCompositionEnd}
@@ -1249,6 +1553,17 @@ function TypingSession({
           </p>
         </div>
         )}
+      {editorOpen && (
+        <CourseEditorModal
+          key={`edit-${course.id}`}
+          mode="edit"
+          course={course}
+          presetCourseMode={course.mode}
+          onClose={handleEditorFinished}
+          onSaved={handleEditorFinished}
+        />
+      )}
+
         {submitMutation.isError && !showLeaveDialog && !timerEndOpen && (
           <p className="text-sm text-red-600 dark:text-red-400">Failed to save: {(submitMutation.error as Error).message}</p>
         )}

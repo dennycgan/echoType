@@ -10,7 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:auth": "node --import tsx --test src/auth/*.test.ts src/guest/*.test.ts",
     "test:layout": "node --import tsx --test src/components/annotated-text/*.test.ts",
-    "test:typing": "node --import tsx --test src/lib/typingAlign.test.ts src/lib/nightMode.test.ts src/lib/desktopNotice.test.ts",
+    "test:typing": "node --import tsx --test src/lib/typingAlign.test.ts src/lib/nightMode.test.ts src/lib/desktopNotice.test.ts src/lib/typingEditEntry.test.ts src/lib/typingCountdown.test.ts src/lib/courseCache.test.ts",
     "probe:night-mode": "node scripts/night-mode-probe.mjs",
     "probe:edit-entry": "node scripts/edit-entry-probe.mjs",
     "probe:site-dark": "node scripts/site-dark-probe.mjs",

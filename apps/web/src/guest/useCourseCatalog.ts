@@ -8,6 +8,7 @@ import type {
   UpdateCourseInput,
 } from '@echotype/shared';
 import { api } from '../lib/api';
+import { applyCourseSaveSuccess } from '../lib/courseCache';
 import { useAuth } from '../auth/AuthProvider';
 import {
   checkGuestTitleAvailable,
@@ -121,15 +122,8 @@ export function useSaveCourse() {
       if (isGuest) return updateGuestCourse(args.courseId, args.payload);
       return api.updateCourse(args.courseId, args.payload);
     },
-    onSuccess: () => {
-      if (isGuest) {
-        void qc.invalidateQueries({ queryKey: ['guest-courses'] });
-        void qc.invalidateQueries({ queryKey: ['guest-categories'] });
-        void qc.invalidateQueries({ queryKey: ['guest-course'] });
-      } else {
-        void qc.invalidateQueries({ queryKey: ['courses'] });
-        void qc.invalidateQueries({ queryKey: ['categories'] });
-      }
+    onSuccess: (saved) => {
+      applyCourseSaveSuccess(qc, isGuest, saved);
     },
   });
 }
