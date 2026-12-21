@@ -36,7 +36,7 @@ Active capability: (maintenance) Polish & UX improvements
 ## Now working on (describe ONLY the in-progress item)
 - Goal (one line): maintenance polish (no active gated phase)
 - Sub-steps done: Collection ownership and mode check on course create; PUT no longer sets collection (`198f4e3`, ADR-0048)
-- Next step: owner priority (e.g. production data audit — Known debt)
+- Next step: owner priority
 - Related decisions: ADR-0048
 
 ## Contract pointers (don't memorize, go read the source)
@@ -96,7 +96,6 @@ Active capability: (maintenance) Polish & UX improvements
 | Course stats | Timer visit abandoned via external close before end modal | Same as above | intentional (Phase 6) | ADR-0014 |
 | Course stats | WPM uses English 5-chars-per-word for all scripts; no Chinese (CPM) line | MVP single formula (STATS.md §2); Chinese-primary product not in scope | future if Chinese courses ship | ADR-0006 |
 | Course mgmt | Collection detail in-page search | MVP: sort only on detail; mode list has global search | future polish | ADR-0013 |
-| Course mgmt | Production audit for existing course–collection owner/mode mismatches not yet run | ADR-0048 guards new writes only; historical rows untouched | owner runs the read-only aggregate SQL | ADR-0048 |
 | Course mgmt | PATCH /courses/category returns 404 category_not_found, which production CloudFront rewrites to 200 + index.html | Out of ADR-0048 scope; list pages show a generic move error, so UI unaffected today | when PATCH errors need specific copy | ADR-0010, ADR-0048 |
 | Course mgmt | Full markdown in description (headings, `[text](url)` syntax) | Phase 3 plain text + URL linkify on typing/collection detail only; no markdown renderer | future polish if users paste rich notes | ADR-0011 |
 | Typing | English course + accidental IME shows red diff only, no explicit "switch to English" guidance | Phase 3 chose IME-as-valid-input (ADR-0008) over kickoff #7 banner/pause; red diff implies the error | future polish / real-usage feedback | ADR-0008 |
