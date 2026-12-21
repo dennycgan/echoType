@@ -2,7 +2,7 @@
 
 > Static definitions and formulas for statistical fields only.  
 > UX flows, persistence policy, phases, and tags → `docs/STATE.md` / `docs/DECISIONS.md`.  
-> Primitives: ADR-0006 (charCount), ADR-0007 (newline sync), ADR-0020 (forgiving mode). Code: `apps/web/src/lib/typingAlign.ts`.
+> Primitives: ADR-0006 (charCount), ADR-0007 (newline sync), ADR-0020 (forgiving mode), ADR-0045 (Any-key mode). Code: `apps/web/src/lib/typingAlign.ts`.
 
 ## 1. Primitives
 
@@ -14,7 +14,7 @@ Typing stats use **aligned** comparison between user input (`typed`) and course 
 - `countAlignedErrors(typed, target)` — character mismatches under the same skip rules.
 - `alignedProgress(typed, target)` — `targetCursor / target.length` where `targetCursor` comes from sync; `0` if `target.length === 0`.
 
-`AlignMode` is `'strict'` (default) or `'forgiving'` (typing-page toggle, ADR-0020). Sync and progress use the **same** walk in both modes; only error counting and passage coloring differ.
+`AlignMode` is `'strict'` (default), `'forgiving'` (typing-page toggle, ADR-0020), or `'anyKey'` (typing-page toggle, ADR-0045). Sync and progress use the **same** walk in all three modes; only error counting and passage coloring differ.
 
 ### 1.5 Forgiving mode
 
@@ -33,6 +33,41 @@ Optional client toggle on the typing page (`echotype-forgiving-mode` in `localSt
 **Live vs persist:** §2.1 and §2 formulas apply; plug in `countAlignedErrors(..., mode)` for `errors` / `errorCount`. Each completed pass adds aligned errors using the mode active at that pass’s completion; trailing partial buffer at Save uses the mode active at persist time. Toggling mid-session re-grades the entire current `typed` buffer under the new mode (reactive `alignMode`).
 
 Code: `apps/web/src/lib/typingAlign.ts`, `apps/web/src/lib/typingSurface.ts`, `TypingPage.tsx`.
+
+### 1.6 Any-key mode
+
+Optional client toggle on the typing page, placed after Forgiving mode (ADR-0045). Any-key is not persisted as a preference; the page loads at most in forgiving mode. Stored on each saved `TypingSession` as `usedAnyKey` (§2).
+
+The Forgiving and Any-key switches are derived from one `AlignMode` value: Forgiving is checked when `alignMode !== 'strict'`; Any-key is checked when `alignMode === 'anyKey'`.
+
+| Current | Action | Result |
+|---------|--------|--------|
+| strict | Forgiving on | forgiving |
+| forgiving | Forgiving off | strict |
+| anyKey | Forgiving off | strict |
+| strict / forgiving | Any-key on | anyKey |
+| anyKey | Any-key off | forgiving |
+
+**Unchanged vs strict:** `syncTypedToTarget`, `alignedProgress`, `isPassComplete`, `clampTyped`, newline auto-skip (ADR-0007), auto-loop, `charCount`, `wpm`, `durationSec`, and `loopCount`.
+
+**Grading (`countAlignedErrors`, `buildTargetStatuses`):**
+
+| Case | Any-key result |
+|------|----------------|
+| Errors | `countAlignedErrors` is always `0`. Live accuracy is therefore 100% from the existing formula. |
+| Consumed target index where target is `\n` and the typed character is Enter | `correct-newline` |
+| Any other consumed target index, including Enter on a non-newline target | `correct` |
+| Target `\n` skipped because the user did not type Enter | `skipped-newline` |
+| Next position to type | `cursor` |
+| Remaining positions | `untyped` |
+
+No consumed position is `wrong` or `wrong-enter`. The passage shows the target text; the textarea continues to show the characters the user typed.
+
+**Session boundary:** A transition into or out of `anyKey`, from either switch, is an Any-key boundary. For a signed-in user with an unsaved segment (`startedAt !== null`), the boundary first saves that segment using the mode before the switch, then resets the in-memory segment and applies the new mode. If the save fails, the mode and unsaved progress stay unchanged. With no unsaved segment, or for a guest, the mode changes without saving or resetting; guest progress is kept. `strict` ↔ `forgiving` is not a boundary and keeps the live re-grade from §1.5.
+
+While an IME composition is active, a Forgiving or Any-key toggle is ignored. While any session save is in flight, including manual Save, the typing textarea is read-only. During that save, the Forgiving and Any-key switches are disabled through the `busy` state of `TypingModeSwitch`, which blocks clicks without the faded disabled appearance. When the timer-end dialog is open, those switches use the normal `disabled` state and fade, as Immersive mode does.
+
+Code: `apps/web/src/lib/typingAlign.ts`, `apps/web/src/pages/TypingPage.tsx`, `apps/api/src/sessionStats.ts`.
 
 ### 1.2 Completed pass (loop)
 
@@ -82,6 +117,7 @@ One DB row per persisted session. Field definitions at persist time:
 | `wpm` | float | `charCount / 5 / (durationSec / 60)` if `durationSec > 0`, else `0`. Standard WPM: 5 characters per word. |
 | `loopCount` | int | Completed passes (§1.2) in this session record. |
 | `pasteRanges` | json | `{ start, length }[]` — paste spans in the aligned buffer for this record. |
+| `usedAnyKey` | boolean | `true` when the session was saved in Any-key mode (§1.6); default `false`. Such a session stores its `wpm`, `accuracy`, and `errorCount` as usual, but is excluded from course average WPM and average accuracy (§3). |
 
 ### 2.1 Live vs persisted (same formulas)
 
@@ -93,7 +129,7 @@ While typing, the stats bar uses the **same formulas** on the current in-memory 
 | wpm | §2 `wpm` | Uses session `charCount` and current `durationSec`. |
 | accuracy | `1 - errors / typed.length` if `typed.length > 0`, else `1` | **Current pass only**; resets each auto-loop. Differs from persisted `accuracy` (§2). Denominator unchanged in forgiving mode; numerator uses §1.5 rules. |
 | progress | `alignedProgress(typed, target)` | In-progress attempt only; not a stored field. |
-| errors | `countAlignedErrors(typed, target)` | Current pass only. Uses forgiving rules when forgiving mode is on (§1.5). |
+| errors | `countAlignedErrors(typed, target)` | Current pass only. Uses forgiving rules when forgiving mode is on (§1.5). Always `0` in Any-key mode (§1.6). |
 | loops | `loopCount` | Completed passes only; not `loopCount + 1`. |
 
 Persist snapshots §2 fields into `TypingSession`.
@@ -140,16 +176,19 @@ Materialized on the `courses` table. Updated atomically (increment) when a new `
 | `totalCompletedPasses` | `totalCompletedPasses` | `sum(loopCount)` |
 | `sessionCount` | `sessionCount` | `count(*)` of session rows |
 | `lastPracticedAt` | `lastPracticedAt` | `max(endedAt)`; `null` if no sessions |
-| `avgWpm` | *(derived)* | `totalWpmCharSum / totalCharCount` if `totalCharCount > 0`, else `null` |
-| `avgAccuracy` | *(derived)* | `totalAccCharSum / totalCharCount` if `totalCharCount > 0`, else `null` |
+| `avgWpm` | *(derived)* | `totalWpmCharSum / (totalCharCount - unscoredCharCount)` if `totalCharCount - unscoredCharCount > 0`, else `null` |
+| `avgAccuracy` | *(derived)* | `totalAccCharSum / (totalCharCount - unscoredCharCount)` if `totalCharCount - unscoredCharCount > 0`, else `null` |
 
 **Internal storage only** (not in `CourseStatsDTO`; incremented per saved session):
 
 | Column | Increment per session |
 |--------|-------------------------|
-| `totalCharCount` | `+ charCount` |
-| `totalWpmCharSum` | `+ wpm × charCount` |
-| `totalAccCharSum` | `+ accuracy × charCount` |
+| `totalCharCount` | `+ charCount` (all sessions, including Any-key) |
+| `totalWpmCharSum` | `+ wpm × charCount` if `usedAnyKey` is `false`; unchanged if `true` |
+| `totalAccCharSum` | `+ accuracy × charCount` if `usedAnyKey` is `false`; unchanged if `true` |
+| `unscoredCharCount` | `+ charCount` if `usedAnyKey` is `true`; unchanged if `false`. Invariant: equals `sum(session.charCount where usedAnyKey)` for the course. |
+
+Any-key sessions still increment `totalDurationSec`, `totalCompletedPasses`, `sessionCount`, and `totalCharCount`, and update `lastPracticedAt`.
 
 `Course.updatedAt` is **last course edit** (content/title/annotations), not `lastPracticedAt`.
 
@@ -215,3 +254,5 @@ Collection list card appends rollup to course count: `{courseCount} courses · {
 | Multiple session rows per course | Cumulative sums/counts include all rows. |
 | Course deleted | Session rows removed (cascade); cumulative destroyed with course. |
 | Forgiving mode on (§1.5) | `countAlignedErrors` / live errors use forgiving rules; `charCount`, `wpm`, `sync`, and `progress` formulas unchanged. |
+| Any-key session saved (§1.6) | Row stores `usedAnyKey = true` and its own `wpm` / `accuracy`. Course time, loops, session count, and `totalCharCount` include it; `unscoredCharCount` increases by its `charCount`; course average WPM and accuracy exclude it. |
+| `totalCharCount - unscoredCharCount === 0` | `avgWpm` and `avgAccuracy` are `null`, including when every saved session is Any-key. |

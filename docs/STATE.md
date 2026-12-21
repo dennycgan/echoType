@@ -40,16 +40,17 @@ Active capability: (maintenance) Polish & UX improvements
 - Related decisions: ADR-0041
 
 ## Contract pointers (don't memorize, go read the source)
-- Stats metrics (definitions/formulas only): docs/STATS.md
-- Course stats serialize: packages/shared/courseStats.ts, apps/api/src/courseStats.ts
+- Stats metrics (definitions/formulas only): docs/STATS.md (Any-key mode: §1.6, ADR-0045)
+- Course stats serialize: packages/shared/courseStats.ts, apps/api/src/courseStats.ts (ADR-0045)
 - User practice summary (home): GET `/api/stats/summary` → `apps/api/src/routes/stats.ts`, `packages/shared/practiceSummary.ts`; UI `apps/web/src/components/PracticeSummary.tsx`; formatters `formatPracticeDuration` / `formatPracticeSummaryLines` in `packages/shared/practiceDisplay.ts` (ADR-0032)
 - Card display helpers: packages/shared/practiceDisplay.ts
 - Last-practice winner (read-time): apps/api/src/modeLastPractice.ts
 - Collection rollup: packages/shared/categoryRollup.ts, apps/api/src/routes/categories.ts
-- Session types/API: packages/shared/session.ts, apps/api/src/routes/sessions.ts
+- Session types/API: packages/shared/session.ts, apps/api/src/routes/sessions.ts, apps/api/src/sessionStats.ts (`usedAnyKey`, ADR-0045)
 - Types/validation: packages/shared/course.ts, packages/shared/category.ts
 - Course + collection routes: apps/api/src/routes/courses.ts, apps/api/src/routes/categories.ts (PUT preserves categoryId when omitted — ADR-0037; moves via PATCH /courses/category)
 - Typing UI: apps/web/src/pages/TypingPage.tsx
+- Typing alignment and modes (strict / forgiving / anyKey): apps/web/src/lib/typingAlign.ts (ADR-0020, ADR-0045)
 - Typing Night mode (shell only): apps/web/src/lib/nightMode.ts, NightModeProvider.tsx; Tailwind `serika` tokens in `apps/web/tailwind.config.js`; probe `apps/web/scripts/night-mode-probe.mjs` (ADR-0033 palette; ADR-0036 tab-memory override)
 - Site DocumentDark (sole `html.dark` writer): apps/web/src/RootLayout.tsx, apps/web/src/lib/DocumentDarkProvider.tsx; probe `apps/web/scripts/site-dark-probe.mjs` (ADR-0036)
 - Typing scroll + immersive caret pin: apps/web/src/lib/typingScroll.ts (ADR-0031)
@@ -94,6 +95,8 @@ Active capability: (maintenance) Polish & UX improvements
 | Course stats | Typing stats lost on browser close / crash without Save | MVP: manual Save only; no beforeunload | intentional (ADR-0014) | ADR-0014 |
 | Course stats | Timer visit abandoned via external close before end modal | Same as above | intentional (Phase 6) | ADR-0014 |
 | Course stats | WPM uses English 5-chars-per-word for all scripts; no Chinese (CPM) line | MVP single formula (STATS.md §2); Chinese-primary product not in scope | future if Chinese courses ship | ADR-0006 |
+| Course stats | Saved accuracy is overstated — deleted chars stay in the denominator (ADR-0006) and forgiving ignorable positions count as free correct (ADR-0020). Owner decided: a later phase switches to final-retained-content accuracy (ignorable positions excluded in forgiving); historical rows are not recomputed and new data accumulates onto existing course totals. | Found during ADR-0045 review | later phase (accuracy definition) | ADR-0006, ADR-0020 |
+| Typing | clampTyped does not cap input beyond target length (ADR-0006 §1 says capped); only batch paste or IME commits can overshoot, adding chars without practiced positions. Found during ADR-0045 review; separate fix. | `clampTyped` accepts overflow because sync still consumes input past the target | separate fix | ADR-0006 |
 | Course mgmt | Collection detail in-page search | MVP: sort only on detail; mode list has global search | future polish | ADR-0013 |
 | Course mgmt | Full markdown in description (headings, `[text](url)` syntax) | Phase 3 plain text + URL linkify on typing/collection detail only; no markdown renderer | future polish if users paste rich notes | ADR-0011 |
 | Typing | English course + accidental IME shows red diff only, no explicit "switch to English" guidance | Phase 3 chose IME-as-valid-input (ADR-0008) over kickoff #7 banner/pause; red diff implies the error | future polish / real-usage feedback | ADR-0008 |

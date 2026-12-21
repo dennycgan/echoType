@@ -2273,3 +2273,81 @@
   - No new product-approval workflow is added beyond the existing owner gates; the agent-facing gate is full `pnpm test` before diff for `apps/`/`packages/` changes.
 - Supersedes / superseded-by: none
 
+---
+
+## ADR-0045 — Typing page: Any-key mode (all input graded correct; sessions excluded from averages)
+- Status: Accepted (2026-12-21)
+- Commit/PR anchor: 65de63c
+- Plain summary: A third typing-page mode where every typed character is graded
+  correct (passage turns green, live accuracy 100%). For a signed-in user with
+  unsaved progress, entering or leaving it saves that segment and starts over, so a saved session is either
+  entirely Any-key or entirely not. Any-key sessions still count toward time,
+  loops, and session count, but are excluded from course average WPM/accuracy.
+- Context: Owner wants a no-pressure "just type" experience. Live grading would
+  report 100% accuracy and keyboard-mashing would inflate WPM; persisting those
+  into course averages would make them meaningless and the rows would be
+  indistinguishable from genuine perfect sessions.
+- Decision:
+  1. **AlignMode** — `'strict' | 'forgiving' | 'anyKey'`. Single source of truth
+     on the typing page; Forgiving switch = `mode !== 'strict'`, Any-key switch =
+     `mode === 'anyKey'`. Transitions: Any-key on → anyKey; Any-key off →
+     forgiving; Forgiving off → strict (from either forgiving or anyKey);
+     Forgiving on → forgiving.
+  2. **Grading** — Same sync walk as strict (ADR-0007/0020). In anyKey,
+     `countAlignedErrors` = 0 and every consumed target index is `correct`
+     (`correct-newline` for Enter on `\n`; Enter elsewhere is `correct`).
+  3. **Session boundary** — Any transition into or out of anyKey (regardless of
+     which switch) with an unsaved segment saves that segment using the
+     pre-switch mode, then begins a fresh session and applies the new mode. Save
+     failure keeps the old mode. No unsaved segment or guest → switch only.
+     strict ↔ forgiving remains a live re-grade (ADR-0020), no save.
+     The guarantee that a segment does not span an Any-key boundary applies to
+     records saved by signed-in users. A guest cannot save, and a guest switch
+     keeps the current in-memory progress, so that progress may contain input
+     from both sides of the boundary.
+     While an IME composition is active (`composingRef.current`), a Forgiving or
+     Any-key toggle is ignored; the user can toggle again after the composition
+     commits.
+     The Forgiving preference in `echotype-forgiving-mode` is written only after
+     the mode change takes effect, so a failed boundary save leaves the stored
+     preference unchanged.
+  4. **Persistence** — `TypingSession.usedAnyKey` (= mode at save is anyKey;
+     saved segments of signed-in users never span a boundary).
+     `Course.unscoredCharCount` += charCount for
+     such sessions; `totalWpmCharSum`/`totalAccCharSum` not incremented. Averages
+     use `totalCharCount - unscoredCharCount` as denominator. No backfill.
+     Invariant: `course.unscoredCharCount` equals the sum of `charCount` over
+     that course's sessions where `usedAnyKey` is true.
+  5. **Preference** — Any-key is not persisted; the page loads at most in
+     forgiving. Existing `echotype-forgiving-mode` key unchanged.
+  6. **Save-in-progress UI** — `TypingModeSwitch` has a `busy` parameter. While
+     busy, the button is disabled and cannot be clicked, but it does not apply
+     `disabled:opacity-40`. The existing `disabled` parameter still fades the
+     switch. Forgiving and Any-key use `disabled={timerEndOpen}` and
+     `busy={submitMutation.isPending}`, so they stay visually unchanged while a
+     save is in flight and fade while the timer-end dialog is open, matching
+     Immersive mode. Immersive and Night mode are unchanged.
+     While any session save is in flight, including manual Save, the typing
+     textarea is `readOnly`. A boundary save also ignores `commitDraft` while
+     its request is pending. Start over is disabled while a save is pending.
+- Rejected alternatives:
+  - Sticky "used Any-key" flag on mixed sessions — would discard genuine
+    pre-toggle data from averages; replaced by save-and-start-over at boundary.
+  - Splitting stats within a session per mode — grading happens per pass at
+    completion, not per keystroke; exact split infeasible.
+  - Tagging strict vs forgiving on sessions — mixed sessions make a per-row tag
+    lossy; future need judged unlikely; strict and forgiving stay pooled.
+  - `scoredCharCount` with backfill — deploy-window drift risk; inverse
+    `unscoredCharCount` needs no backfill.
+  - Persisting Any-key preference — risk of weeks of unscored practice.
+  - Ref-based snapshot of typing state to include an unfinished IME composition
+    in the boundary save — replaced by ignoring the toggle during composition.
+- Consequences:
+  - Toggling Any-key mid-passage returns the cursor to the passage start.
+  - Very short sessions may be created by an early toggle (same as manual Save).
+  - Course average definitions change denominator only; historical values
+    unchanged (unscoredCharCount = 0).
+  - A toggle attempted during IME composition has no effect until the user
+    clicks again after composition ends.
+- Supersedes / superseded-by: none (extends ADR-0020; ADR-0006 charCount unchanged)
+
