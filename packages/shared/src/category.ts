@@ -39,6 +39,25 @@ export const ListCategoriesQuery = z.object({
 });
 export type ListCategoriesQuery = z.infer<typeof ListCategoriesQuery>;
 
+export type CourseCategoryTargetDecision =
+  | { ok: true }
+  | { ok: false; error: 'category_not_found' | 'mode_mismatch' };
+
+// Decides whether a target collection, already loaded with the current user's
+// ownership scope, can receive a course of the given mode.
+export function decideCourseCategoryTarget(
+  target: { mode: CourseMode } | null,
+  courseMode: CourseMode,
+): CourseCategoryTargetDecision {
+  if (!target) {
+    return { ok: false, error: 'category_not_found' };
+  }
+  if (target.mode !== courseMode) {
+    return { ok: false, error: 'mode_mismatch' };
+  }
+  return { ok: true };
+}
+
 export const PatchCoursesCategoryInput = z.object({
   courseIds: z.array(z.string().cuid()).min(1).max(PATCH_COURSES_CATEGORY_MAX),
   categoryId: z.string().cuid().nullable(),

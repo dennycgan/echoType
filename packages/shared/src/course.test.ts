@@ -78,3 +78,56 @@ describe('course input schemas — mode ownership', () => {
     assert.equal(parsed.title, 'Edited');
   });
 });
+
+const COLLECTION_ID = 'clh1234567890abcdefghijkl';
+
+describe('course input schemas — collection membership', () => {
+  it('keeps a valid categoryId on create input', () => {
+    const parsed = CreateCourseInput.parse({
+      title: 'Created',
+      content: 'abcde',
+      mode: 'SHORT',
+      categoryId: COLLECTION_ID,
+    });
+    assert.equal(parsed.categoryId, COLLECTION_ID);
+  });
+
+  it('allows an omitted categoryId on create input', () => {
+    const parsed = CreateCourseInput.parse({
+      title: 'Created',
+      content: 'abcde',
+      mode: 'SHORT',
+    });
+    assert.equal(parsed.categoryId, undefined);
+  });
+
+  it('allows a null categoryId on create input', () => {
+    const parsed = CreateCourseInput.parse({
+      title: 'Created',
+      content: 'abcde',
+      mode: 'SHORT',
+      categoryId: null,
+    });
+    assert.equal(parsed.categoryId, null);
+  });
+
+  it('drops an incoming categoryId from update input', () => {
+    const parsed = UpdateCourseInput.parse({
+      title: 'Edited',
+      content: 'abcde',
+      categoryId: COLLECTION_ID,
+    });
+    assert.equal('categoryId' in parsed, false);
+    assert.equal(parsed.title, 'Edited');
+  });
+
+  it('drops an explicit null categoryId from update input', () => {
+    const parsed = UpdateCourseInput.parse({
+      title: 'Edited',
+      content: 'abcde',
+      categoryId: null,
+    });
+    assert.equal('categoryId' in parsed, false);
+    assert.equal(parsed.title, 'Edited');
+  });
+});

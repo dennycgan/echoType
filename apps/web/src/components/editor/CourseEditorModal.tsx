@@ -93,6 +93,14 @@ export function CourseEditorModal({
     }
     if (e.status === 422) {
       const body = e.courseBody;
+      if (body?.error === 'category_not_found') {
+        setSubmitError('Collection not found — it may have been deleted.');
+        return;
+      }
+      if (body?.error === 'mode_mismatch') {
+        setSubmitError('The course and collection must be in the same mode.');
+        return;
+      }
       if (body?.error === 'annotation_validation_error' && body.issues) {
         ed.applyServerAnnotationIssues(body.issues as AnnotationIssue[]);
         return;

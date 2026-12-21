@@ -9,6 +9,7 @@ import {
   CourseMode,
   type CourseListSort,
   type AnnotationInput,
+  decideCourseCategoryTarget,
   deriveAnchoredText,
   formatContentIssueMessage,
   prepareCourseContent,
@@ -17,7 +18,7 @@ import {
 } from '@echotype/shared';
 import { prisma } from '../prisma.js';
 import { toOptionalDescription } from '../text.js';
-import { isUniqueConstraintViolation } from '../prismaErrors.js';
+import { isForeignKeyConstraintViolation, isUniqueConstraintViolation } from '../prismaErrors.js';
 import { serializeCourseStats } from '../courseStats.js';
 import {
   findModeLastPracticedCourse,
@@ -221,6 +222,22 @@ export async function registerCourseRoutes(app: FastifyInstance) {
     if (rejectInvalidContentLength(reply, content)) return;
     if (rejectInvalidAnnotations(reply, content, body.annotations)) return;
 
+    if (body.categoryId != null) {
+      const target = await prisma.category.findFirst({
+        where: { id: body.categoryId, userId: req.userId },
+        select: { id: true, mode: true },
+      });
+      const decision = decideCourseCategoryTarget(target, body.mode);
+      if (!decision.ok) {
+        if (decision.error === 'category_not_found') {
+          // 422 keeps this JSON error intact through the production CloudFront
+          // rule that rewrites origin 404 responses to 200 + /index.html.
+          return reply.status(422).send({ error: 'category_not_found' });
+        }
+        return reply.status(422).send({ error: 'mode_mismatch' });
+      }
+    }
+
     try {
       const created = await prisma.course.create({
         data: {
@@ -240,6 +257,18 @@ export async function registerCourseRoutes(app: FastifyInstance) {
       if (isUniqueConstraintViolation(error)) {
         return reply.status(409).send({ error: 'duplicate_course_title' });
       }
+      // A collection can be deleted after the check above and before the insert.
+      // Re-query it instead of reading Prisma error metadata. If it is still
+      // available to this user, the foreign-key failure has another cause.
+      if (isForeignKeyConstraintViolation(error) && body.categoryId != null) {
+        const target = await prisma.category.findFirst({
+          where: { id: body.categoryId, userId: req.userId },
+          select: { id: true },
+        });
+        if (!target) {
+          return reply.status(422).send({ error: 'category_not_found' });
+        }
+      }
       throw error;
     }
   });
@@ -254,7 +283,7 @@ export async function registerCourseRoutes(app: FastifyInstance) {
 
     const existing = await prisma.course.findFirst({
       where: { id: req.params.id, userId: req.userId },
-      select: { id: true, categoryId: true },
+      select: { id: true },
     });
     if (!existing) {
       return reply.status(404).send({ error: 'not_found' });
@@ -271,9 +300,8 @@ export async function registerCourseRoutes(app: FastifyInstance) {
             title: body.title,
             content,
             // PUT does not own mode: the course keeps its stored mode.
-            // PUT does not own collection membership (that is PATCH /courses/category):
-            // absent categoryId = preserve current value; explicit null = clear.
-            categoryId: body.categoryId !== undefined ? (body.categoryId ?? null) : existing.categoryId,
+            // PUT does not own collection membership (that is PATCH /courses/category).
+            // Leave categoryId out of the update so the stored membership stays unchanged.
             description: toOptionalDescription(body.description),
             annotations: { create: toAnnotationRows(content, body.annotations) },
           },
@@ -342,7 +370,11 @@ export async function registerCourseRoutes(app: FastifyInstance) {
     if (!target) {
       return reply.status(404).send({ error: 'category_not_found' });
     }
-    if (target.mode !== mode) {
+    const decision = decideCourseCategoryTarget(target, mode);
+    if (!decision.ok) {
+      if (decision.error === 'category_not_found') {
+        return reply.status(404).send({ error: 'category_not_found' });
+      }
       return reply.status(422).send({ error: 'mode_mismatch' });
     }
 

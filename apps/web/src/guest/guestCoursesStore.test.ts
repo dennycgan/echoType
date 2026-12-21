@@ -85,6 +85,65 @@ describe('guestCoursesStore', () => {
     assert.equal(listGuestCourses('ARTICLE').some((c) => c.id === course.id), false);
   });
 
+  function createGuestCourseInShortCollection() {
+    ensureGuestStoreSeeded();
+    const course = createGuestCourse({
+      title: 'Membership check',
+      content: 'abcde',
+      mode: 'SHORT',
+    });
+    const stored = JSON.parse(storage.get(GUEST_COURSES_STORAGE_KEY) ?? '{}');
+    const record = stored.courses.find((c: { id: string }) => c.id === course.id);
+    record.categoryId = GUEST_SHORT_COLLECTION_ID;
+    storage.set(GUEST_COURSES_STORAGE_KEY, JSON.stringify(stored));
+    return course;
+  }
+
+  it('keeps the collection on a normal guest edit', () => {
+    const course = createGuestCourseInShortCollection();
+    const updated = updateGuestCourse(course.id, {
+      title: 'Membership check edited',
+      content: 'edited content',
+      description: 'edited description',
+    });
+
+    assert.equal(updated.categoryId, GUEST_SHORT_COLLECTION_ID);
+    assert.equal(updated.mode, 'SHORT');
+    assert.equal(updated.title, 'Membership check edited');
+    assert.equal(updated.content, 'edited content');
+    assert.equal(updated.description, 'edited description');
+  });
+
+  it('keeps the collection when a guest update carries a different categoryId', () => {
+    const course = createGuestCourseInShortCollection();
+    const inputWithDifferentCategory = {
+      title: 'Membership check edited',
+      content: 'edited content',
+      categoryId: 'some-other-collection',
+    };
+    const updated = updateGuestCourse(course.id, inputWithDifferentCategory);
+
+    assert.equal(updated.categoryId, GUEST_SHORT_COLLECTION_ID);
+    assert.equal(updated.mode, 'SHORT');
+    assert.equal(updated.title, 'Membership check edited');
+    assert.equal(updated.content, 'edited content');
+  });
+
+  it('keeps the collection when a guest update carries categoryId null', () => {
+    const course = createGuestCourseInShortCollection();
+    const inputWithNullCategory = {
+      title: 'Membership check edited',
+      content: 'edited content',
+      categoryId: null,
+    };
+    const updated = updateGuestCourse(course.id, inputWithNullCategory);
+
+    assert.equal(updated.categoryId, GUEST_SHORT_COLLECTION_ID);
+    assert.equal(updated.mode, 'SHORT');
+    assert.equal(updated.title, 'Membership check edited');
+    assert.equal(updated.content, 'edited content');
+  });
+
   it('does not treat stable onboarding id shape as a guest temp course', () => {
     ensureGuestStoreSeeded();
     assert.equal(isGuestTempCourseId(ONBOARDING_GUEST_STABLE_COURSE_ID_EXAMPLE), false);

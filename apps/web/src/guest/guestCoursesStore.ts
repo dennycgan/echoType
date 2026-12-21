@@ -236,9 +236,7 @@ export function updateGuestCourse(id: string, input: UpdateCourseInput): CourseD
     ...existing,
     title: input.title,
     content: input.content,
-    // Edit does not own mode: keep the stored mode via ...existing.
-    // Same contract as PUT /courses/:id: absent categoryId = preserve; null = clear.
-    categoryId: input.categoryId !== undefined ? (input.categoryId ?? null) : existing.categoryId,
+    // Edit does not own mode or collection membership: keep both via ...existing.
     description: input.description ?? null,
     annotations: buildAnnotationDtos(input.content, input.annotations),
     updatedAt: nowIso(),

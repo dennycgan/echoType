@@ -35,8 +35,9 @@ export const AnnotationDTO = z.object({
 export type AnnotationDTO = z.infer<typeof AnnotationDTO>;
 
 // Shared shape for create + edit. Both go through the same multi-step editor.
-// Create sets the course mode. Edit does not own mode: UpdateCourseInput omits
-// it, and unknown keys (including a mode sent by an older client) are stripped.
+// Create sets the course mode and may set the initial collection. Edit does not
+// own mode or collection membership: UpdateCourseInput omits both, and unknown
+// keys (including mode or categoryId sent by an older client) are stripped.
 // NOTE: content length is intentionally NOT constrained here. Content length is a
 // business rule, not a payload-shape rule, so it lives in
 // validateCourseContentLength() and is rejected with 422 — the same class as
@@ -44,7 +45,6 @@ export type AnnotationDTO = z.infer<typeof AnnotationDTO>;
 const courseFields = {
   title: z.string().trim().min(1, 'title is required').max(200),
   content: z.string(),
-  categoryId: z.string().cuid().nullish(),
   description: z.string().trim().max(DESCRIPTION_MAX).nullish(),
   annotations: z.array(AnnotationInput).max(MAX_ANNOTATIONS).default([]),
 };
@@ -52,6 +52,7 @@ const courseFields = {
 export const CreateCourseInput = z.object({
   ...courseFields,
   mode: CourseMode,
+  categoryId: z.string().cuid().nullish(),
 });
 // Request-payload type (z.input): annotations/categoryId are optional for callers
 // because of .default()/.nullish(); .parse() still yields them fully populated.
